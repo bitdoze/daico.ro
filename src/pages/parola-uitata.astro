@@ -1,0 +1,10 @@
+---
+import AuthShell from "../components/account/AuthShell.astro";
+import ForgotPassword from "../islands/auth/ForgotPassword";
+import { turnstileSiteKey } from "../server/env";
+---
+<AuthShell title="Ai uitat parola?" description="Resetează parola contului daico.">
+	<p class="text-muted">Scrie adresa de email a contului și îți trimitem un link pentru o parolă nouă.</p>
+	<ForgotPassword client:load siteKey={turnstileSiteKey()} />
+	<p class="border-t border-line pt-5 text-sm"><a class="link" href="/autentificare">Înapoi la autentificare</a></p>
+</AuthShell>

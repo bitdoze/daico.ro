@@ -1,0 +1,21 @@
+---
+import Breadcrumbs from "../components/Breadcrumbs.astro";
+import CartPage from "../islands/CartPage";
+import Shop from "../layouts/Shop.astro";
+import { getDb, mediaBase } from "../server/env";
+import { cartView } from "../server/services/cart";
+import { getSettings } from "../server/services/settings";
+
+const db = getDb();
+const [shop, view] = await Promise.all([
+	getSettings(db),
+	getSettings(db).then((s) => cartView(db, Astro.locals.cartId, s, mediaBase())),
+]);
+---
+<Shop title="Coșul tău" noindex>
+	<div class="container-x py-5 md:py-8">
+		<Breadcrumbs items={[{ label: "Coșul tău" }]} />
+		<h1 class="h-page mt-4 mb-8">Coșul tău</h1>
+		<CartPage client:load initial={view} freeThreshold={shop.shipping.freeThreshold} />
+	</div>
+</Shop>

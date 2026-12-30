@@ -1,0 +1,66 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { asc } from "drizzle-orm";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { suppliers as suppliersTable } from "../../server/db/schema";
+
+const db = getDb();
+const list = await db.select().from(suppliersTable).orderBy(asc(suppliersTable.name));
+const editId = Number(Astro.url.searchParams.get("edit")) || null;
+const editing = editId ? list.find((s) => s.id === editId) ?? null : null;
+
+const save = Astro.getActionResult(actions.adminCatalog.saveSupplier);
+if (save && !save.error) return Astro.redirect(`/admin/furnizori?ok=${encodeURIComponent("Furnizorul a fost salvat.")}`);
+const del = Astro.getActionResult(actions.adminCatalog.deleteSupplier);
+if (del && !del.error) return Astro.redirect(`/admin/furnizori?ok=${encodeURIComponent("Furnizorul a fost șters.")}`);
+const failed = [save, del].find((r) => r?.error)?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+const val = (name: string, fallback = "") => typed?.get(name)?.toString() ?? (editing ? String((editing as unknown as Record<string, unknown>)[name] ?? "") : fallback);
+---
+<Admin title="Furnizori" error={error}>
+	<a slot="actions" href="/admin/furnizori" class="btn btn-ghost btn-sm">Furnizor nou</a>
+	<div class="grid gap-6 xl:grid-cols-[1fr_420px]">
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Nume</th><th>Contact</th><th>Referință</th><th>Note</th><th></th></tr></thead>
+					<tbody>
+						{list.length === 0 && <tr><td colspan="5" class="py-10 text-center text-muted">Nicio înregistrare. Poți adăuga furnizorii din care cumperi marfa.</td></tr>}
+						{list.map((s) => (
+							<tr>
+								<td class="font-semibold">{s.name}</td>
+								<td>{s.contact || "—"}</td>
+								<td>{s.reference || "—"}</td>
+								<td class="max-w-56 truncate text-muted">{s.notes || "—"}</td>
+								<td class="text-right"><a href={`/admin/furnizori?edit=${s.id}`} class="btn btn-ghost btn-sm">Editează</a></td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+		<div class="space-y-4">
+			<form method="POST" action={`/admin/furnizori${actions.adminCatalog.saveSupplier}`} class="card space-y-4">
+				<h2 class="h-card">{editing ? `Editează: ${editing.name}` : "Furnizor nou"}</h2>
+				{editing && <input type="hidden" name="id" value={editing.id} />}
+				<label class="block text-sm"><span class="label">Nume</span><input class="input" name="name" required maxlength={120} value={val("name")} /></label>
+				<label class="block text-sm"><span class="label">Contact (persoană, email, telefon)</span><textarea class="input" name="contact" rows={2} maxlength={400}>{val("contact")}</textarea></label>
+				<label class="block text-sm"><span class="label">Referință (cod client / contract)</span><input class="input" name="reference" maxlength={120} value={val("reference")} /></label>
+				<label class="block text-sm"><span class="label">Note</span><textarea class="input" name="notes" rows={3} maxlength={2000}>{val("notes")}</textarea></label>
+				<div class="flex flex-wrap gap-2">
+					<button type="submit" class="btn btn-primary">{editing ? "Salvează" : "Adaugă furnizorul"}</button>
+					{editing && <a href="/admin/furnizori" class="btn btn-ghost">Renunță</a>}
+				</div>
+			</form>
+			{editing && (
+				<form method="POST" action={`/admin/furnizori${actions.adminCatalog.deleteSupplier}`} class="card">
+					<input type="hidden" name="id" value={editing.id} />
+					<p class="mb-3 text-sm text-muted">Se poate șterge doar dacă nu este folosit pe variante.</p>
+					<button type="submit" class="btn btn-danger btn-sm">Șterge furnizorul</button>
+				</form>
+			)}
+		</div>
+	</div>
+</Admin>

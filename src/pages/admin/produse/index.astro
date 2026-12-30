@@ -1,0 +1,96 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { categoryTree } from "../../../server/services/catalog";
+import { listProducts, PAGE_SIZE } from "../../../server/services/products";
+import { formatLei } from "../../../shared/format";
+import { PRODUCT_STATUS_LABEL, PRODUCT_STATUSES, type ProductStatus } from "../../../shared/labels";
+import { imageUrl } from "../../../shared/media";
+
+const db = getDb();
+const params = Astro.url.searchParams;
+const q = (params.get("q") ?? "").trim();
+const status = (PRODUCT_STATUSES as readonly string[]).includes(params.get("stare") ?? "") ? (params.get("stare") as ProductStatus) : "";
+const categoryId = Number(params.get("categorie")) || null;
+const page = Math.max(1, Number(params.get("pagina")) || 1);
+const [listing, tree] = await Promise.all([
+	listProducts(db, { q, status: status || "", categoryId, page }),
+	categoryTree(db),
+]);
+const pages = Math.max(1, Math.ceil(listing.total / PAGE_SIZE));
+const href = (p: number) => {
+	const sp = new URLSearchParams();
+	if (q) sp.set("q", q);
+	if (status) sp.set("stare", status);
+	if (categoryId) sp.set("categorie", String(categoryId));
+	if (p > 1) sp.set("pagina", String(p));
+	const s = sp.toString();
+	return `/admin/produse${s ? `?${s}` : ""}`;
+};
+---
+<Admin title="Produse">
+	<a slot="actions" href="/admin/produse/nou" class="btn btn-primary btn-sm">Produs nou</a>
+	<form method="GET" action="/admin/produse" class="mb-4 flex flex-wrap items-end gap-3">
+		<label class="block text-sm"><span class="label">Caută după nume sau SKU</span><input class="input min-h-10 py-1.5" name="q" value={q} placeholder="ex: paltoane sau DC-HAI-001-M" /></label>
+		<label class="block text-sm"><span class="label">Stare</span>
+			<select class="input min-h-10 w-auto py-1.5" name="stare">
+				<option value="">Toate</option>
+				{PRODUCT_STATUSES.map((s) => <option value={s} selected={status === s}>{PRODUCT_STATUS_LABEL[s]}</option>)}
+			</select>
+		</label>
+		<label class="block text-sm"><span class="label">Categorie</span>
+			<select class="input min-h-10 w-auto py-1.5" name="categorie">
+				<option value="">Toate</option>
+				{tree.flatMap((root) => [root, ...root.children.map((child) => ({ ...child, parentId: root.id }))]).map((c) => <option value={c.id} selected={categoryId === c.id}>{c.parentId ? `— ${c.name}` : c.name}</option>)}
+			</select>
+		</label>
+		<button type="submit" class="btn btn-secondary">Filtrează</button>
+		{(q || status || categoryId) && <a href="/admin/produse" class="btn btn-ghost">Șterge</a>}
+	</form>
+
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr><th></th><th>Produs</th><th>Stare</th><th class="text-right">Variante</th><th class="text-right">Disponibil</th><th class="text-right">Preț de la</th><th></th></tr>
+				</thead>
+				<tbody>
+					{listing.rows.length === 0 && (
+						<tr><td colspan="7" class="py-10 text-center text-muted">Niciun produs. <a class="link" href="/admin/produse/nou">Creează primul produs</a>.</td></tr>
+					)}
+					{listing.rows.map((row) => (
+						<tr>
+							<td class="w-14">
+								{row.image ? (
+									<img src={imageUrl(mediaBase(), row.image.baseKey, 400)} alt="" width="40" height="50" loading="lazy" class="photo aspect-4/5 w-10 rounded-sm" />
+								) : <span class="block size-10 rounded-sm bg-surface" />}
+							</td>
+							<td>
+								<a href={`/admin/produse/${row.id}`} class="font-semibold hover:underline">{row.name}</a>
+								<p class="text-xs text-muted">{row.brand && `${row.brand} · `}{row.category} · <span class="font-mono">/{row.slug}</span></p>
+							</td>
+							<td>
+								<span class:list={["badge", row.status === "active" ? "badge-success" : row.status === "draft" ? "badge-warning" : ""]}>{PRODUCT_STATUS_LABEL[row.status]}</span>
+							</td>
+							<td class="text-right">{row.variants}</td>
+							<td class="text-right"><span class:list={[row.stock <= 0 && "text-accent font-semibold"]}>{row.stock}</span></td>
+							<td class="text-right whitespace-nowrap">{row.minPrice !== null ? formatLei(row.minPrice) : "—"}</td>
+							<td class="text-right"><a href={`/admin/produse/${row.id}`} class="btn btn-ghost btn-sm">Editează</a></td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</div>
+
+	<div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+		<span>{listing.total} produse</span>
+		{pages > 1 && (
+			<div class="flex items-center gap-1.5">
+				{page > 1 && <a href={href(page - 1)} class="btn btn-secondary btn-sm">Anterioară</a>}
+				<span>Pagina {page} din {pages}</span>
+				{page < pages && <a href={href(page + 1)} class="btn btn-secondary btn-sm">Următoarea</a>}
+			</div>
+		)}
+	</div>
+</Admin>

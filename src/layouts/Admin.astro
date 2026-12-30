@@ -1,0 +1,88 @@
+---
+import Icon from "../components/Icon.astro";
+import SignOut from "../components/SignOut.astro";
+import type { IconName } from "../lib/icons";
+import Base from "./Base.astro";
+
+interface Props {
+	title: string;
+	/** Error from a form action, shown above the content. */
+	error?: string | null;
+}
+const { title, error } = Astro.props;
+const groups: { label: string; items: { href: string; label: string; icon: IconName }[] }[] = [
+	{
+		label: "Vânzări",
+		items: [
+			{ href: "/admin", label: "Panou", icon: "layout-dashboard" },
+			{ href: "/admin/comenzi", label: "Comenzi", icon: "package" },
+			{ href: "/admin/retururi", label: "Retururi", icon: "undo-2" },
+			{ href: "/admin/deconturi", label: "Deconturi", icon: "receipt" },
+			{ href: "/admin/clienti", label: "Clienți", icon: "users" },
+			{ href: "/admin/emailuri", label: "Emailuri", icon: "mail" },
+		],
+	},
+	{
+		label: "Catalog",
+		items: [
+			{ href: "/admin/produse", label: "Produse", icon: "tag" },
+			{ href: "/admin/stoc", label: "Stoc", icon: "boxes" },
+			{ href: "/admin/categorii", label: "Categorii", icon: "folder-tree" },
+			{ href: "/admin/colectii", label: "Colecții", icon: "layers" },
+			{ href: "/admin/furnizori", label: "Furnizori", icon: "factory" },
+			{ href: "/admin/reduceri", label: "Coduri de reducere", icon: "percent" },
+		],
+	},
+	{ label: "Magazin", items: [{ href: "/admin/setari", label: "Setări", icon: "settings" }] },
+];
+const path = Astro.url.pathname;
+const active = (href: string) => (href === "/admin" ? path === href : path === href || path.startsWith(`${href}/`));
+const ok = Astro.url.searchParams.get("ok");
+---
+<Base title={`${title} · Admin`} noindex>
+	<div class="min-h-dvh bg-surface/60 lg:grid lg:grid-cols-[232px_1fr]">
+		<aside class="border-b border-line bg-paper lg:sticky lg:top-0 lg:h-dvh lg:overflow-y-auto lg:border-r lg:border-b-0">
+			<div class="flex h-14 items-center justify-between px-4">
+				<a href="/admin" class="wordmark text-2xl">daico</a>
+				<a href="/" class="link text-xs text-muted">Vezi magazinul</a>
+			</div>
+			<details class="group lg:hidden">
+				<summary class="flex cursor-pointer list-none items-center justify-between border-t border-line px-4 py-2.5 text-sm font-semibold">
+					Meniu admin <Icon name="chevron-down" class="group-open:rotate-180" />
+				</summary>
+				<nav aria-label="Admin" class="px-2 pb-3">
+					{groups.flatMap((g) => g.items).map((item) => (
+						<a href={item.href} class="flex items-center gap-3 rounded-sm px-2 py-2 text-sm font-medium aria-[current=page]:bg-ink aria-[current=page]:text-paper" aria-current={active(item.href) ? "page" : undefined}>
+							<Icon name={item.icon} class="size-4" /> {item.label}
+						</a>
+					))}
+				</nav>
+			</details>
+			<nav aria-label="Admin" class="hidden px-2 pb-6 lg:block">
+				{groups.map((group) => (
+					<div class="mt-4">
+						<p class="px-2 pb-1 text-xs font-semibold text-muted">{group.label}</p>
+						{group.items.map((item) => (
+							<a href={item.href} class="flex items-center gap-3 rounded-sm px-2 py-2 text-sm font-medium hover:bg-surface aria-[current=page]:bg-ink aria-[current=page]:text-paper" aria-current={active(item.href) ? "page" : undefined}>
+								<Icon name={item.icon} class="size-4" /> {item.label}
+							</a>
+						))}
+					</div>
+				))}
+				<div class="mt-6 border-t border-line px-2 pt-3 text-xs text-muted">
+					<p class="truncate">{Astro.locals.user?.email}</p>
+					<SignOut class="mt-1 cursor-pointer text-xs font-semibold underline underline-offset-4" />
+				</div>
+			</nav>
+		</aside>
+		<main class="min-w-0 px-4 py-6 lg:px-8 lg:py-8">
+			<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+				<h1 class="display text-2xl">{title}</h1>
+				<div class="flex flex-wrap items-center gap-2"><slot name="actions" /></div>
+			</div>
+			{ok && <p class="alert alert-success mb-4" role="status">{ok}</p>}
+			{error && <p class="alert alert-error mb-4" role="alert">{error}</p>}
+			<slot />
+		</main>
+	</div>
+</Base>

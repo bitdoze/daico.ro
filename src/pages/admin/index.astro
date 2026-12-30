@@ -1,0 +1,92 @@
+---
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { dashboardStats, ordersToProcess } from "../../server/services/admin-ops";
+import { getSettings } from "../../server/services/settings";
+import { formatDateTime, formatLei } from "../../shared/format";
+import { ORDER_STATUS_LABEL, PAYMENT_STATUS_LABEL } from "../../shared/labels";
+
+const db = getDb();
+const [shop, stats, queue] = await Promise.all([
+	getSettings(db),
+	getSettings(db).then((s) => dashboardStats(db, s.stock.lowThreshold)),
+	ordersToProcess(db, 12),
+]);
+const placeholderCompany = shop.company.name.includes("completat în admin");
+const cards = [
+	{ label: "Comenzi de procesat", value: String(stats.toProcess), href: "/admin/comenzi?stare=de_procesat", tone: stats.toProcess > 0 ? "warn" : "" },
+	{ label: "Așteaptă plata", value: String(stats.awaitingPayment), href: "/admin/comenzi?stare=asteapta_plata", tone: "" },
+	{ label: "Vânzări 7 zile", value: formatLei(stats.sales7), hint: `${stats.orders7} ${stats.orders7 === 1 ? "comandă" : "comenzi"}`, tone: "" },
+	{ label: "Vânzări 30 zile", value: formatLei(stats.sales30), hint: `${stats.orders30} ${stats.orders30 === 1 ? "comandă" : "comenzi"}`, tone: "" },
+	{ label: "Retururi deschise", value: String(stats.openReturns), href: "/admin/retururi", tone: stats.openReturns > 0 ? "warn" : "" },
+	{ label: "Rambursări în curs", value: String(stats.pendingRefunds), hint: formatLei(stats.pendingRefundAmount), href: "/admin/retururi", tone: stats.pendingRefunds > 0 ? "warn" : "" },
+	{ label: "Ramburs neîncasat de la curier", value: formatLei(stats.unsettledAmount), hint: `${stats.unsettled} plăți`, href: "/admin/deconturi", tone: stats.unsettled > 0 ? "warn" : "" },
+	{ label: "Stoc mic", value: String(stats.lowStock), href: `/admin/stoc?putine=1`, tone: stats.lowStock > 0 ? "warn" : "" },
+	{ label: "Emailuri eșuate", value: String(stats.failedEmails), href: "/admin/emailuri", tone: stats.failedEmails > 0 ? "bad" : "" },
+	{ label: "Confirmări întârziate", value: String(stats.lateConfirmations), hint: "retrageri fără email", href: "/admin/retururi", tone: stats.lateConfirmations > 0 ? "bad" : "" },
+];
+---
+<Admin title="Panou">
+	<a slot="actions" href="/admin/comenzi" class="btn btn-secondary btn-sm">Toate comenzile</a>
+	<a slot="actions" href="/admin/produse/nou" class="btn btn-primary btn-sm">Produs nou</a>
+
+	{placeholderCompany && (
+		<p class="alert alert-warning mb-5">
+			Datele firmei nu sunt completate (apar în subsolul site-ului, pe documente și în emailuri). <a class="link" href="/admin/setari">Completează setările</a>.
+		</p>
+	)}
+	{shop.checkout.paused && (
+		<p class="alert alert-error mb-5">Comenzile sunt suspendate: {shop.checkout.pauseMessage || "fără mesaj"}. <a class="link" href="/admin/setari">Reia comenzile din setări</a>.</p>
+	)}
+
+	<ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+		{cards.map((c) => (
+			<li>
+				{c.href ? (
+					<a href={c.href} class:list={["block rounded-lg border bg-paper p-4 transition-colors hover:border-ink", c.tone === "bad" ? "border-accent/50" : c.tone === "warn" ? "border-warning/40" : "border-line"]}>
+						<p class="text-[0.8125rem] text-muted">{c.label}</p>
+						<p class:list={["display mt-1 text-2xl tabular-nums", c.tone === "bad" ? "text-accent" : c.tone === "warn" ? "text-warning" : ""]}>{c.value}</p>
+						{c.hint && <p class="mt-0.5 text-xs text-muted">{c.hint}</p>}
+					</a>
+				) : (
+					<div class="rounded-lg border border-line bg-paper p-4">
+						<p class="text-[0.8125rem] text-muted">{c.label}</p>
+						<p class="display mt-1 text-2xl tabular-nums">{c.value}</p>
+						{c.hint && <p class="mt-0.5 text-xs text-muted">{c.hint}</p>}
+					</div>
+				)}
+			</li>
+		))}
+	</ul>
+
+	<section class="mt-8" aria-labelledby="coada">
+		<div class="mb-3 flex items-center justify-between">
+			<h2 id="coada" class="h-section">De trimis</h2>
+			<a href="/admin/comenzi?stare=de_procesat" class="link text-sm">Vezi toate</a>
+		</div>
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Comandă</th><th>Data</th><th>Client</th><th>Stare</th><th>Plată</th><th class="text-right">Total</th><th></th></tr></thead>
+					<tbody>
+						{queue.length === 0 && <tr><td colspan="7" class="py-10 text-center text-muted">Nicio comandă de procesat.</td></tr>}
+						{queue.map((o) => (
+							<tr>
+								<td><a href={`/admin/comenzi/${o.id}`} class="font-semibold hover:underline">#{o.number}</a></td>
+								<td class="whitespace-nowrap">{formatDateTime(o.createdAt)}</td>
+								<td>
+									<p>{o.shipping.name}</p>
+									<p class="text-xs text-muted">{o.shipping.city}, {o.shipping.county}</p>
+								</td>
+								<td><span class="badge badge-ink">{ORDER_STATUS_LABEL[o.status]}</span></td>
+								<td><span class="badge">{PAYMENT_STATUS_LABEL[o.paymentStatus]}</span></td>
+								<td class="text-right font-semibold whitespace-nowrap">{formatLei(o.total)}</td>
+								<td class="text-right"><a href={`/admin/comenzi/${o.id}`} class="btn btn-secondary btn-sm">Deschide</a></td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+	</section>
+</Admin>

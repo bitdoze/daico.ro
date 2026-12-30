@@ -1,0 +1,25 @@
+---
+import { actions, isInputError } from "astro:actions";
+import ProductForm from "../../../components/admin/ProductForm.astro";
+import Admin from "../../../layouts/Admin.astro";
+import { getDb } from "../../../server/env";
+import { categoryTree } from "../../../server/services/catalog";
+
+const tree = await categoryTree(getDb());
+
+const result = Astro.getActionResult(actions.adminCatalog.saveProduct);
+if (result && !result.error && result.data) return Astro.redirect(`/admin/produse/${result.data.id}?ok=${encodeURIComponent("Produsul a fost creat. Adaugă variante și fotografii, apoi publică-l.")}`);
+const errors = result?.error && isInputError(result.error) ? result.error.fields : {};
+const general = result?.error && !isInputError(result.error) ? result.error.message : "";
+const typed = result?.error ? await Astro.request.formData() : null;
+---
+<Admin title="Produs nou" error={general}>
+	<a slot="actions" href="/admin/produse" class="btn btn-ghost btn-sm">Înapoi la produse</a>
+	<form method="POST" action={`/admin/produse/nou${actions.adminCatalog.saveProduct}`} class="card max-w-4xl space-y-6">
+		<ProductForm categories={tree} typed={typed} errors={errors} />
+		<div class="flex flex-wrap gap-2 border-t border-line pt-5">
+			<button type="submit" class="btn btn-primary">Creează produsul</button>
+			<a href="/admin/produse" class="btn btn-ghost">Renunță</a>
+		</div>
+	</form>
+</Admin>

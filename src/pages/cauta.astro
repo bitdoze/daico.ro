@@ -1,0 +1,58 @@
+---
+import ListingView from "../components/ListingView.astro";
+import Icon from "../components/Icon.astro";
+import Shop from "../layouts/Shop.astro";
+import { getDb, mediaBase } from "../server/env";
+import { listProducts, parseListing, searchWords } from "../server/services/listing";
+
+const db = getDb();
+const path = "/cauta";
+const raw = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 100);
+const search = new URLSearchParams();
+for (const [key, value] of Astro.url.searchParams) if (key !== "q") search.append(key, value);
+// The query itself is capped inside searchWords; the rest of the parameters go through the listing parser.
+const params = parseListing(search, "recomandate");
+const words = searchWords(raw);
+const listing = words.length
+	? await listProducts(db, mediaBase(), { words }, { filters: params.filters, sort: params.sort, page: params.page ?? 1 })
+	: { cards: [], total: 0 };
+---
+<Shop title={raw ? `Căutare: ${raw}` : "Căutare"} noindex>
+	<div class="container-x py-8 md:py-12">
+		<h1 class="h-page">Caută în magazin</h1>
+		<form method="GET" action={path} role="search" class="mt-5 flex max-w-xl gap-2">
+			<label class="sr-only" for="q">Ce cauți</label>
+			<input id="q" name="q" type="search" class="input" placeholder="De exemplu: paltoane, ghete din piele, geantă" value={raw} maxlength="100" />
+			<button type="submit" class="btn btn-primary px-4"><Icon name="search" /><span class="sr-only sm:not-sr-only">Caută</span></button>
+		</form>
+		<p class="mt-3 text-sm text-muted">Caută după nume, brand, culoare sau tip de produs. Pentru filtrare fină, folosește categoriile.</p>
+	</div>
+	{raw ? (
+		words.length ? (
+			<ListingView
+				title={`Rezultate pentru „${raw}”`}
+				breadcrumbs={[{ label: "Căutare" }]}
+				path={path}
+				search={new URLSearchParams([["q", raw], ...search])}
+				params={params}
+				defaultSort="recomandate"
+				facets={null}
+				cards={listing.cards}
+				total={listing.total}
+				query={raw}
+				empty={{ title: "N-am găsit produse pentru căutarea ta.", text: "Verifică scrierea sau încearcă un cuvânt mai general, de exemplu „paltoane” sau „pantofi”.", href: "/noutati", label: "Vezi noutățile" }}
+			/>
+		) : (
+			<div class="container-x">
+				<div class="rounded-lg border border-dashed border-line-strong px-6 py-14 text-center">
+					<p class="display text-xl">Scrie ce cauți.</p>
+					<p class="mt-2 text-sm text-muted">Caută după nume, brand sau tip de produs.</p>
+				</div>
+			</div>
+		)
+	) : (
+		<div class="container-x pb-8">
+			<p class="text-muted">Câteva idei: <a class="link" href="/cauta?q=paltoane">paltoane</a>, <a class="link" href="/cauta?q=pantofi">pantofi</a>, <a class="link" href="/cauta?q=geantă">geantă</a>.</p>
+		</div>
+	)}
+</Shop>

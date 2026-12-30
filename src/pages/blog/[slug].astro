@@ -1,0 +1,58 @@
+---
+import { getEntry, render } from "astro:content";
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import ProductCard from "../../components/ProductCard.astro";
+import Shop from "../../layouts/Shop.astro";
+import { getDb, mediaBase, siteUrl } from "../../server/env";
+import { productsBySkus } from "../../server/services/blog";
+import { formatDate } from "../../shared/format";
+
+const entry = await getEntry("blog", Astro.params.slug!);
+if (!entry || entry.data.draft) return new Response(null, { status: 404 });
+const { title, description, publishedAt, updatedAt, cover, coverAlt, relatedSkus } = entry.data;
+const { Content } = await render(entry);
+const products = await productsBySkus(getDb(), mediaBase(), relatedSkus);
+const url = new URL(`/blog/${entry.id}`, siteUrl()).href;
+const publisher = { "@type": "Organization", name: "daico", url: new URL("/", siteUrl()).href };
+const jsonLd = {
+	"@context": "https://schema.org",
+	"@type": "BlogPosting",
+	headline: title,
+	description,
+	inLanguage: "ro",
+	datePublished: publishedAt.toISOString(),
+	dateModified: (updatedAt ?? publishedAt).toISOString(),
+	mainEntityOfPage: url,
+	...(cover && { image: new URL(cover, siteUrl()).href }),
+	author: publisher,
+	publisher,
+};
+---
+<Shop title={title} description={description} image={cover} ogType="article" jsonLd={jsonLd}>
+	<div class="container-x py-6">
+		<Breadcrumbs items={[{ label: "Blog", href: "/blog" }, { label: title }]} />
+		<article class="mx-auto mt-6 max-w-[68ch]">
+			<h1 class="h-page">{title}</h1>
+			<p class="mt-3 text-sm text-muted">
+				<time datetime={publishedAt.toISOString()}>{formatDate(publishedAt)}</time>
+				{updatedAt && <> · actualizat <time datetime={updatedAt.toISOString()}>{formatDate(updatedAt)}</time></>}
+			</p>
+			{cover && (
+				<div class="photo mt-6 aspect-3/2 rounded-md">
+					<img src={cover} alt={coverAlt ?? ""} width="1200" height="800" fetchpriority="high" />
+				</div>
+			)}
+			<div class="prose-daico mt-8">
+				<Content />
+			</div>
+		</article>
+		{products.length > 0 && (
+			<section aria-labelledby="din-magazin" class="mt-14">
+				<h2 id="din-magazin" class="h-section">Din magazin</h2>
+				<ul class="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 lg:grid-cols-4">
+					{products.map((p) => <li><ProductCard product={p} /></li>)}
+				</ul>
+			</section>
+		)}
+	</div>
+</Shop>

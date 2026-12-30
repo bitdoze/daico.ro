@@ -1,0 +1,104 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getDb } from "../../../server/env";
+import { listOrders, type OrderFilters } from "../../../server/services/admin-ops";
+import { formatDateTime, formatLei } from "../../../shared/format";
+import {
+	ORDER_STATUSES,
+	ORDER_STATUS_LABEL,
+	PAYMENT_METHODS,
+	PAYMENT_METHOD_LABEL,
+	PAYMENT_STATUSES,
+	PAYMENT_STATUS_LABEL,
+	type OrderStatus,
+	type PaymentMethod,
+	type PaymentStatus,
+} from "../../../shared/labels";
+
+const db = getDb();
+const params = Astro.url.searchParams;
+const rawStatus = params.get("stare") ?? "";
+const status = rawStatus === "de_procesat" || (ORDER_STATUSES as readonly string[]).includes(rawStatus) ? (rawStatus as OrderStatus | "de_procesat") : undefined;
+const paymentStatus = (PAYMENT_STATUSES as readonly string[]).includes(params.get("plata") ?? "") ? (params.get("plata") as PaymentStatus) : undefined;
+const paymentMethod = (PAYMENT_METHODS as readonly string[]).includes(params.get("metoda") ?? "") ? (params.get("metoda") as PaymentMethod) : undefined;
+const q = (params.get("q") ?? "").trim();
+const page = Math.max(1, Number(params.get("pagina")) || 1);
+const filters: OrderFilters = { status, paymentStatus, paymentMethod, q };
+const listing = await listOrders(db, filters, page, 30);
+const filtered = Boolean(status || paymentStatus || paymentMethod || q);
+const href = (p: number) => {
+	const sp = new URLSearchParams();
+	if (status) sp.set("stare", status);
+	if (paymentStatus) sp.set("plata", paymentStatus);
+	if (paymentMethod) sp.set("metoda", paymentMethod);
+	if (q) sp.set("q", q);
+	if (p > 1) sp.set("pagina", String(p));
+	const s = sp.toString();
+	return `/admin/comenzi${s ? `?${s}` : ""}`;
+};
+---
+<Admin title="Comenzi">
+	<form method="GET" action="/admin/comenzi" class="mb-4 flex flex-wrap items-end gap-3">
+		<label class="block text-sm"><span class="label">Caută (număr, email, telefon, AWB, nume)</span><input class="input min-h-10 py-1.5" name="q" value={q} /></label>
+		<label class="block text-sm"><span class="label">Stare</span>
+			<select class="input min-h-10 w-auto py-1.5" name="stare">
+				<option value="">Toate</option>
+				<option value="de_procesat" selected={status === "de_procesat"}>De procesat (primite + în pregătire)</option>
+				{ORDER_STATUSES.map((s) => <option value={s} selected={status === s}>{ORDER_STATUS_LABEL[s]}</option>)}
+			</select>
+		</label>
+		<label class="block text-sm"><span class="label">Plată</span>
+			<select class="input min-h-10 w-auto py-1.5" name="plata">
+				<option value="">Toate</option>
+				{PAYMENT_STATUSES.map((s) => <option value={s} selected={paymentStatus === s}>{PAYMENT_STATUS_LABEL[s]}</option>)}
+			</select>
+		</label>
+		<label class="block text-sm"><span class="label">Metodă</span>
+			<select class="input min-h-10 w-auto py-1.5" name="metoda">
+				<option value="">Toate</option>
+				{PAYMENT_METHODS.map((m) => <option value={m} selected={paymentMethod === m}>{PAYMENT_METHOD_LABEL[m]}</option>)}
+			</select>
+		</label>
+		<button type="submit" class="btn btn-secondary">Filtrează</button>
+		{filtered && <a href="/admin/comenzi" class="btn btn-ghost">Șterge</a>}
+	</form>
+
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>Comandă</th><th>Data</th><th>Client</th><th>Stare</th><th>Plată</th><th>AWB</th><th class="text-right">Total</th><th></th></tr></thead>
+				<tbody>
+					{listing.rows.length === 0 && <tr><td colspan="8" class="py-10 text-center text-muted">Nicio comandă pentru filtrele alese.</td></tr>}
+					{listing.rows.map((o) => (
+						<tr>
+							<td><a href={`/admin/comenzi/${o.id}`} class="font-semibold hover:underline">#{o.number}</a>{o.parentOrderId && <span class="badge ml-1">schimb</span>}</td>
+							<td class="whitespace-nowrap">{formatDateTime(o.createdAt)}</td>
+							<td>
+								<p>{o.shipping.name}</p>
+								<p class="text-xs text-muted">{o.email}</p>
+							</td>
+							<td><span class="badge">{ORDER_STATUS_LABEL[o.status]}</span></td>
+							<td>
+								<span class="badge">{PAYMENT_METHOD_LABEL[o.paymentMethod].split(" ")[0]} · {PAYMENT_STATUS_LABEL[o.paymentStatus]}</span>
+							</td>
+							<td class="font-mono text-xs">{o.awb ?? "—"}</td>
+							<td class="text-right font-semibold whitespace-nowrap">{formatLei(o.total)}</td>
+							<td class="text-right"><a href={`/admin/comenzi/${o.id}`} class="btn btn-ghost btn-sm">Deschide</a></td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</div>
+
+	<div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+		<span>{listing.total} comenzi</span>
+		{listing.pages > 1 && (
+			<div class="flex items-center gap-1.5">
+				{page > 1 && <a href={href(page - 1)} class="btn btn-secondary btn-sm">Anterioară</a>}
+				<span>Pagina {page} din {listing.pages}</span>
+				{page < listing.pages && <a href={href(page + 1)} class="btn btn-secondary btn-sm">Următoarea</a>}
+			</div>
+		)}
+	</div>
+</Admin>

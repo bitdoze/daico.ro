@@ -1,0 +1,49 @@
+---
+import { actions } from "astro:actions";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { unsentEmails } from "../../server/services/admin-ops";
+import { formatDateTime } from "../../shared/format";
+
+const db = getDb();
+const retry = Astro.getActionResult(actions.adminOrders.retryEmail);
+if (retry && !retry.error) return Astro.redirect(`/admin/emailuri?ok=${encodeURIComponent("Emailul a fost reprogramat pentru trimitere.")}`);
+const error = retry?.error ? retry.error.message : "";
+const rows = await unsentEmails(db);
+---
+<Admin title="Emailuri" error={error}>
+	<p class="mb-4 max-w-3xl text-sm text-muted">
+		Toate emailurile trec prin coadă și se trimit imediat după operație; cele care eșuează sunt reîncercate automat (1 min, 2, 4… până la 6 ore, de maximum 8 ori).
+		Confirmările de retragere au prioritate și sunt semnalate dacă întârzie peste 30 de minute.
+	</p>
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>Creat</th><th>Destinatar</th><th>Subiect</th><th>Încercări</th><th>Ultima eroare</th><th>Următoarea încercare</th><th></th></tr></thead>
+				<tbody>
+					{rows.length === 0 && <tr><td colspan="7" class="py-10 text-center text-muted">Nicio problemă: toate emailurile au plecat.</td></tr>}
+					{rows.map((r) => (
+						<tr>
+							<td class="whitespace-nowrap">{formatDateTime(r.createdAt)}</td>
+							<td class="break-all">{r.recipient}</td>
+							<td>
+								{r.late ? <span class="badge badge-danger mr-1">întârziat</span> : null}
+								{r.failedAt ? <span class="badge badge-danger mr-1">abandonat</span> : null}
+								{r.subject}
+							</td>
+							<td class="text-right">{r.attempts}</td>
+							<td class="max-w-64 truncate text-xs text-muted" title={r.lastError ?? ""}>{r.lastError ?? "—"}</td>
+							<td class="whitespace-nowrap">{r.failedAt ? "—" : formatDateTime(r.nextAttemptAt)}</td>
+							<td class="text-right">
+								<form method="POST" action={`/admin/emailuri${actions.adminOrders.retryEmail}`}>
+									<input type="hidden" name="id" value={r.id} />
+									<button type="submit" class="btn btn-secondary btn-sm">Reîncearcă</button>
+								</form>
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</div>
+</Admin>

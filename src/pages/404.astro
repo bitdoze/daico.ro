@@ -1,0 +1,21 @@
+---
+import Shop from "../layouts/Shop.astro";
+
+Astro.response.status = 404;
+const links = [["/noutati", "Noutăți"], ["/haine", "Haine"], ["/pantofi", "Pantofi"], ["/genti", "Genți"], ["/reduceri", "Reduceri"], ["/contact", "Contact"]];
+---
+<Shop title="Pagina nu a fost găsită" noindex>
+	<div class="container-x max-w-2xl! py-16">
+		<h1 class="h-page">Pagina nu a fost găsită</h1>
+		<p class="mt-3 text-muted">Adresa poate fi greșită sau produsul nu mai este în magazin. Caută-l sau alege o secțiune.</p>
+		<form action="/cauta" method="GET" role="search" class="mt-8 flex gap-2">
+			<label class="sr-only" for="cauta-404">Caută în magazin</label>
+			<input id="cauta-404" class="input" type="search" name="q" required placeholder="Caută în magazin" />
+			<button class="btn btn-primary" type="submit">Caută</button>
+		</form>
+		<ul class="mt-8 flex flex-wrap gap-3">
+			{links.map(([href, label]) => <li><a href={href} class="btn btn-secondary">{label}</a></li>)}
+		</ul>
+		<p class="mt-8"><a href="/" class="link">Înapoi la prima pagină</a></p>
+	</div>
+</Shop>

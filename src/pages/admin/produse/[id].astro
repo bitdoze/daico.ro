@@ -1,0 +1,179 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { asc } from "drizzle-orm";
+import ProductForm from "../../../components/admin/ProductForm.astro";
+import Icon from "../../../components/Icon.astro";
+import ImageAdmin from "../../../islands/ImageAdmin";
+import Admin from "../../../layouts/Admin.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { categories as categoriesTable, suppliers as suppliersTable } from "../../../server/db/schema";
+import { categoryTree } from "../../../server/services/catalog";
+import { getProduct, publishProblems } from "../../../server/services/products";
+import { formatLei } from "../../../shared/format";
+import { PRODUCT_STATUS_LABEL, type CategoryKind, type ProductStatus } from "../../../shared/labels";
+import { imageUrl } from "../../../shared/media";
+
+const db = getDb();
+const id = Number(Astro.params.id);
+if (!Number.isSafeInteger(id) || id <= 0) return new Response("Produsul nu există.", { status: 404 });
+const data = await getProduct(db, id);
+if (!data) return new Response("Produsul nu există.", { status: 404 });
+const { product, variants, images } = data;
+
+const save = Astro.getActionResult(actions.adminCatalog.saveProduct);
+if (save && !save.error && save.data) return Astro.redirect(`/admin/produse/${save.data.id}?ok=${encodeURIComponent("Produsul a fost salvat.")}`);
+const status = Astro.getActionResult(actions.adminCatalog.setStatus);
+if (status && !status.error) return Astro.redirect(`/admin/produse/${id}?ok=${encodeURIComponent("Starea a fost actualizată.")}`);
+const duplicate = Astro.getActionResult(actions.adminCatalog.duplicate);
+if (duplicate && !duplicate.error && duplicate.data) return Astro.redirect(`/admin/produse/${duplicate.data.id}?ok=${encodeURIComponent("Produs duplicat. Verifică variantele și fotografiile.")}`);
+const generated = Astro.getActionResult(actions.adminCatalog.generateVariants);
+if (generated && !generated.error && generated.data) return Astro.redirect(`/admin/produse/${id}?ok=${encodeURIComponent(`Variante adăugate: ${generated.data.added}.`)}`);
+const variant = Astro.getActionResult(actions.adminCatalog.saveVariant);
+if (variant && !variant.error && variant.data) return Astro.redirect(`/admin/produse/${id}?ok=${encodeURIComponent("Varianta a fost salvată.")}`);
+
+const saveErrors = save?.error && isInputError(save.error) ? save.error.fields : {};
+const generalError = [save, status, duplicate, generated, variant].find((r) => r?.error)?.error;
+const generalMessage = generalError ? (isInputError(generalError) ? Object.values(generalError.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : generalError.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+
+const [tree, allCategories, suppliers] = await Promise.all([
+	categoryTree(db),
+	db.select().from(categoriesTable).orderBy(asc(categoriesTable.position)),
+	db.select().from(suppliersTable).orderBy(asc(suppliersTable.name)),
+]);
+const category = allCategories.find((c) => c.id === product.categoryId);
+const kind: CategoryKind = category?.kind ?? "altele";
+const problems = product.status === "active" ? [] : publishProblems(product, variants, images);
+const colors = [...new Set(variants.map((v) => v.color).filter(Boolean))];
+const sizes = kind === "pantofi" ? ["35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46"] : ["XXS", "XS", "S", "M", "L", "XL", "XXL", "XXXL"];
+---
+<Admin title={product.name} error={generalMessage}>
+	<a slot="actions" href={`/produs/${product.slug}`} target="_blank" class="btn btn-ghost btn-sm"><Icon name="external-link" class="size-4" /> Vezi pe site</a>
+	<a slot="actions" href="/admin/produse" class="btn btn-ghost btn-sm">Toate produsele</a>
+
+	<div class="mb-5 flex flex-wrap items-center gap-2">
+		<span class:list={["badge", product.status === "active" ? "badge-success" : product.status === "draft" ? "badge-warning" : "badge"]}>{PRODUCT_STATUS_LABEL[product.status]}</span>
+		<form method="POST" action={`/admin/produse/${id}${actions.adminCatalog.setStatus}`} class="flex items-center gap-2">
+			<input type="hidden" name="id" value={product.id} />
+			<select name="status" class="input min-h-10 w-auto py-1.5 text-sm" aria-label="Schimbă starea">
+				{(["draft", "active", "archived"] as ProductStatus[]).map((s) => <option value={s} selected={product.status === s}>{PRODUCT_STATUS_LABEL[s]}</option>)}
+			</select>
+			<button type="submit" class="btn btn-secondary btn-sm">Schimbă starea</button>
+		</form>
+		<form method="POST" action={`/admin/produse/${id}${actions.adminCatalog.duplicate}`}>
+			<input type="hidden" name="id" value={product.id} />
+			<button type="submit" class="btn btn-ghost btn-sm"><Icon name="copy" class="size-4" /> Duplică</button>
+		</form>
+	</div>
+
+	{product.status !== "active" && problems.length > 0 && (
+		<div class="alert alert-warning mb-5">
+			<p class="font-semibold">Ca să publici produsul, completează:</p>
+			<ul class="mt-1 list-disc pl-5">{problems.map((p) => <li>{p}</li>)}</ul>
+		</div>
+	)}
+
+	<div class="grid gap-6 2xl:grid-cols-[1fr_360px]">
+		<div class="min-w-0 space-y-6">
+			<form method="POST" action={`/admin/produse/${id}${actions.adminCatalog.saveProduct}`} class="card space-y-6">
+				<input type="hidden" name="id" value={product.id} />
+				<h2 class="h-card">Detalii produs</h2>
+				<ProductForm product={product} categories={tree} typed={typed} errors={saveErrors} />
+				<div class="border-t border-line pt-5"><button type="submit" class="btn btn-primary">Salvează produsul</button></div>
+			</form>
+
+			<section class="card" aria-labelledby="foto">
+				<h2 id="foto" class="h-card mb-4">Fotografii <span class="font-normal text-muted">({images.length})</span></h2>
+				<ImageAdmin
+					client:load
+					productId={product.id}
+					colors={colors}
+					images={images.map((img) => ({ id: img.id, src: imageUrl(mediaBase(), img.baseKey, 400), alt: img.alt, color: img.color }))}
+				/>
+			</section>
+
+			<section class="card" aria-labelledby="variante">
+				<h2 id="variante" class="h-card mb-1">Variante <span class="font-normal text-muted">({variants.length})</span></h2>
+				<p class="mb-4 text-sm text-muted">Fiecare combinație culoare × mărime are propriul SKU, preț și stoc. Prețul schimbat păstrează istoricul și prețul de referință de 30 de zile.</p>
+				{variants.length > 0 && (
+					<ul class="space-y-2">
+						{variants.map((v) => (
+							<li class="rounded-md border border-line">
+								<details class="group">
+									<summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 text-sm">
+										<span class="font-mono text-xs">{v.sku}</span>
+										<span class="font-semibold">{[v.color || "fără culoare", v.size || "mărime unică"].join(" / ")}</span>
+										<span class="ml-auto tabular-nums">{formatLei(v.price)}{v.compareAtPrice ? <span class="price-old ml-2">{formatLei(v.compareAtPrice)}</span> : null}</span>
+										<span class:list={["badge", v.onHand - v.reserved - v.unavailable <= 0 ? "badge-danger" : "badge-success"]}>stoc {v.onHand - v.reserved - v.unavailable}</span>
+										<Icon name="chevron-down" class="size-4 transition-transform group-open:rotate-180" />
+									</summary>
+									<form method="POST" action={`/admin/produse/${id}${actions.adminCatalog.saveVariant}`} class="grid gap-3 border-t border-line p-3 sm:grid-cols-3">
+										<input type="hidden" name="id" value={v.id} />
+										<label class="block text-sm"><span class="label">Preț (lei)</span><input class="input" name="price" value={typed?.get("id") === String(v.id) ? typed.get("price")?.toString() : (v.price / 100).toFixed(2).replace(".", ",")} required /></label>
+										<label class="block text-sm"><span class="label">Cost (lei)</span><input class="input" name="costPrice" value={v.costPrice !== null ? (v.costPrice / 100).toFixed(2).replace(".", ",") : ""} /></label>
+										<label class="block text-sm"><span class="label">Furnizor</span>
+											<select class="input" name="supplierId"><option value="">—</option>{suppliers.map((s) => <option value={s.id} selected={s.id === v.supplierId}>{s.name}</option>)}</select>
+										</label>
+										<label class="block text-sm"><span class="label">GTIN / EAN</span><input class="input" name="gtin" value={v.gtin ?? ""} maxlength={14} /></label>
+										<label class="block text-sm"><span class="label">MPN</span><input class="input" name="mpn" value={v.mpn ?? ""} maxlength={70} /></label>
+										<label class="block text-sm"><span class="label">Nuanță (hex)</span><input class="input" name="colorHex" value={v.colorHex ?? ""} placeholder="#141312" /></label>
+										<label class="block text-sm"><span class="label">Greutate (g)</span><input class="input" name="weightG" inputmode="numeric" value={v.weightG ?? ""} /></label>
+										<label class="block text-sm"><span class="label">Lungime talpă (mm)</span><input class="input" name="insoleMm" inputmode="numeric" value={v.insoleMm ?? ""} /></label>
+										<label class="check self-end pb-2 text-sm"><input type="checkbox" name="active" checked={v.active} /> Variantă activă</label>
+										<label class="block text-sm sm:col-span-3"><span class="label">Măsurători (ex: bust 96 cm, lungime 112 cm)</span><input class="input" name="measurements" value={v.measurements} maxlength={500} /></label>
+										<div class="sm:col-span-3"><button type="submit" class="btn btn-primary btn-sm">Salvează varianta</button></div>
+									</form>
+								</details>
+							</li>
+						))}
+					</ul>
+				)}
+
+				<details class="mt-4 rounded-md border border-dashed border-line-strong">
+					<summary class="flex cursor-pointer list-none items-center gap-2 p-3 text-sm font-semibold"><Icon name="plus" class="size-4" /> Generează variante noi</summary>
+					<form method="POST" action={`/admin/produse/${id}${actions.adminCatalog.generateVariants}`} class="grid gap-4 border-t border-line p-3 sm:grid-cols-2">
+						<input type="hidden" name="productId" value={product.id} />
+						<label class="block text-sm sm:col-span-2">
+							<span class="label">Culori — una pe linie, cu nuanță opțională</span>
+							<textarea class="input" name="colors" rows={3} placeholder={"Negru #141312\nCrem #ece6da"} />
+						</label>
+						<fieldset class="text-sm">
+							<legend class="label">Mărimi</legend>
+							<div class="flex flex-wrap gap-1.5">
+								{sizes.map((s) => (
+									<label class="cursor-pointer"><input type="checkbox" name="size" value={s} class="peer sr-only" /><span class="flex min-w-9 justify-center rounded-sm border border-line-strong px-2 py-1.5 peer-checked:border-ink peer-checked:bg-ink peer-checked:text-paper">{s}</span></label>
+								))}
+							</div>
+						</fieldset>
+						<label class="block text-sm"><span class="label">Alte mărimi (opțional, separate cu virgulă)</span><input class="input" name="sizesExtra" placeholder="de exemplu 36,5; 47" /></label>
+						<label class="block text-sm"><span class="label">Preț (lei)</span><input class="input" name="price" inputmode="decimal" required /></label>
+						<label class="block text-sm"><span class="label">Cost (lei, opțional)</span><input class="input" name="costPrice" inputmode="decimal" /></label>
+						<label class="block text-sm"><span class="label">Furnizor</span><select class="input" name="supplierId"><option value="">—</option>{suppliers.map((s) => <option value={s.id}>{s.name}</option>)}</select></label>
+						<div class="sm:col-span-2"><button type="submit" class="btn btn-secondary btn-sm">Generează variantele</button></div>
+					</form>
+				</details>
+			</section>
+		</div>
+
+		<aside class="space-y-4 text-sm">
+			<div class="card">
+				<h2 class="h-card mb-2">Rezumat</h2>
+				<dl class="space-y-1.5">
+					<div class="flex justify-between gap-3"><dt class="text-muted">Slug</dt><dd class="truncate font-mono text-xs">/{product.slug}</dd></div>
+					<div class="flex justify-between gap-3"><dt class="text-muted">Categorie</dt><dd>{category?.name ?? "—"}</dd></div>
+					<div class="flex justify-between gap-3"><dt class="text-muted">Variante</dt><dd>{variants.length}</dd></div>
+					<div class="flex justify-between gap-3"><dt class="text-muted">Fotografii</dt><dd>{images.length}</dd></div>
+				</dl>
+			</div>
+			<div class="card">
+				<h2 class="h-card mb-2">Stoc per variantă</h2>
+				<ul class="space-y-1.5">
+					{variants.map((v) => (
+						<li class="flex justify-between gap-2"><span class="truncate">{[v.color, v.size].filter(Boolean).join(" / ") || v.sku}</span><span class="shrink-0 tabular-nums">{v.onHand - v.reserved - v.unavailable} <span class="text-muted">din {v.onHand}</span></span></li>
+					))}
+				</ul>
+				<a href={`/admin/stoc?q=${encodeURIComponent(product.name)}`} class="btn btn-secondary btn-sm mt-3 w-full">Corectează stocul</a>
+			</div>
+		</aside>
+	</div>
+</Admin>

@@ -1,0 +1,61 @@
+---
+import type { CategoryNode } from "../server/services/catalog";
+import type { ShopSettings } from "../server/services/settings";
+interface Props { shop: ShopSettings; categories: CategoryNode[]; minimal: boolean }
+const { shop, categories, minimal } = Astro.props;
+const c = shop.company;
+const columns = [
+	{
+		title: "Magazin",
+		links: [["/noutati", "Noutăți"], ...categories.map((x) => [x.path, x.name]), ["/reduceri", "Reduceri"]],
+	},
+	{
+		title: "Ajutor",
+		links: [["/livrare", "Livrare"], ["/retur", "Retur și schimb"], ["/retragere", "Retragere din contract"], ["/ghid-marimi", "Ghid de mărimi"], ["/contact", "Contact"]],
+	},
+	{
+		title: "daico",
+		links: [["/despre", "Despre noi"], ["/blog", "Blog"], ["/termeni", "Termeni și condiții"], ["/confidentialitate", "Confidențialitate"], ["/cookies", "Cookies"]],
+	},
+];
+---
+<footer class="mt-20 border-t border-line bg-surface">
+	{!minimal && (
+		<div class="container-x grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_1fr]">
+			<div>
+				<a href="/" class="wordmark text-4xl">daico</a>
+				<p class="mt-4 max-w-xs text-sm text-muted">Haine, pantofi și genți, cu măsurători pe fiecare mărime și retur în 14 zile.</p>
+			</div>
+			{columns.map((column) => (
+				<nav aria-label={column.title}>
+					<h2 class="mb-3 text-sm font-bold">{column.title}</h2>
+					<ul class="space-y-2 text-sm">
+						{column.links.map(([href, label]) => (
+							<li><a href={href} class="text-ink-soft hover:underline">{label}</a></li>
+						))}
+					</ul>
+				</nav>
+			))}
+		</div>
+	)}
+	<div class="border-t border-line-strong">
+		<div class="container-x flex flex-col gap-6 py-6 lg:flex-row lg:items-center lg:justify-between">
+			<address class="text-[0.8125rem] leading-relaxed text-muted not-italic">
+				<strong class="text-ink">{c.name}</strong>
+				{c.cui && <> · CUI {c.cui}</>}
+				{c.regCom && <> · {c.regCom}</>}
+				<br />
+				{c.address && <>{c.address} · </>}
+				{c.phone && <><a href={`tel:${c.phone.replace(/\s/g, "")}`} class="hover:underline">{c.phone}</a> · </>}
+				<a href={`mailto:${c.email}`} class="hover:underline">{c.email}</a>
+			</address>
+			<div class="flex flex-wrap items-center gap-5 text-[0.8125rem]">
+				<a href="https://anpc.ro" rel="noopener" target="_blank" class="link">ANPC</a>
+				<a href="https://reclamatiisal.anpc.ro" rel="noopener" target="_blank">
+					<img src="/legal/anpc-sal.png" width="250" height="50" alt="ANPC — Soluționarea alternativă a litigiilor" loading="lazy" />
+				</a>
+				<span class="text-muted">© {new Date().getFullYear()} daico</span>
+			</div>
+		</div>
+	</div>
+</footer>

@@ -1,0 +1,61 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getDb } from "../../../server/env";
+import { customerKey, listCustomers } from "../../../server/services/admin-ops";
+import { formatDateTime, formatLei } from "../../../shared/format";
+
+const db = getDb();
+const q = (Astro.url.searchParams.get("q") ?? "").trim();
+const page = Math.max(1, Number(Astro.url.searchParams.get("pagina")) || 1);
+const listing = await listCustomers(db, q, page, 30);
+const href = (p: number) => {
+	const sp = new URLSearchParams();
+	if (q) sp.set("q", q);
+	if (p > 1) sp.set("pagina", String(p));
+	const s = sp.toString();
+	return `/admin/clienti${s ? `?${s}` : ""}`;
+};
+---
+<Admin title="Clienți">
+	<form method="GET" action="/admin/clienti" class="mb-4 flex flex-wrap items-end gap-3">
+		<label class="block text-sm"><span class="label">Caută după email, nume sau telefon</span><input class="input min-h-10 py-1.5" name="q" value={q} /></label>
+		<button type="submit" class="btn btn-secondary">Caută</button>
+		{q && <a href="/admin/clienti" class="btn btn-ghost">Șterge</a>}
+	</form>
+
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>Client</th><th>Cont</th><th class="text-right">Comenzi</th><th class="text-right">Refuzate</th><th class="text-right">Total cumpărat</th><th>Ultima comandă</th><th></th></tr></thead>
+				<tbody>
+					{listing.rows.length === 0 && <tr><td colspan="7" class="py-10 text-center text-muted">Niciun client găsit.</td></tr>}
+					{listing.rows.map((c) => (
+						<tr>
+							<td>
+								<p class="font-semibold">{c.name ?? "—"}</p>
+								<p class="text-xs text-muted">{c.email}</p>
+							</td>
+							<td>{c.userId ? <span class="badge badge-success">cont{c.role === "admin" ? " · admin" : ""}</span> : <span class="badge">vizitator</span>}</td>
+							<td class="text-right">{c.orders}</td>
+							<td class="text-right">{c.refused > 0 ? <span class="font-semibold text-accent">{c.refused}</span> : 0}</td>
+							<td class="text-right font-semibold whitespace-nowrap">{formatLei(c.spent)}</td>
+							<td class="whitespace-nowrap">{c.lastAt ? formatDateTime(c.lastAt) : "—"}</td>
+							<td class="text-right"><a href={`/admin/clienti/${customerKey(c)}`} class="btn btn-ghost btn-sm">Deschide</a></td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</div>
+
+	<div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+		<span>{listing.total} clienți</span>
+		{listing.pages > 1 && (
+			<div class="flex items-center gap-1.5">
+				{page > 1 && <a href={href(page - 1)} class="btn btn-secondary btn-sm">Anterioară</a>}
+				<span>Pagina {page} din {listing.pages}</span>
+				{page < listing.pages && <a href={href(page + 1)} class="btn btn-secondary btn-sm">Următoarea</a>}
+			</div>
+		)}
+	</div>
+</Admin>

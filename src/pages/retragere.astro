@@ -1,0 +1,161 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Breadcrumbs from "../components/Breadcrumbs.astro";
+import Field from "../components/Field.astro";
+import Icon from "../components/Icon.astro";
+import Shop from "../layouts/Shop.astro";
+import { getDb, turnstileSiteKey } from "../server/env";
+import { getSettings } from "../server/services/settings";
+import { formatDateTime } from "../shared/format";
+
+const db = getDb();
+const shop = await getSettings(db);
+const siteKey = turnstileSiteKey();
+
+const lookup = Astro.getActionResult(actions.withdrawal.lookup);
+const submit = Astro.getActionResult(actions.withdrawal.submit);
+
+// Typed values come back from the posted form after a validation error.
+const typed = lookup?.error || submit?.error ? await Astro.request.formData() : null;
+const value = (name: string) => typed?.get(name)?.toString() ?? "";
+const checked = (name: string) => typed?.get(name) !== null && typed?.get(name) !== undefined;
+
+const done = submit && !submit.error ? submit.data : null;
+const found = lookup && !lookup.error ? lookup.data : null;
+
+const lookupErrors = lookup?.error && isInputError(lookup.error) ? lookup.error.fields : {};
+const lookupMessage = lookup?.error && !isInputError(lookup.error) ? lookup.error.message : "";
+const submitErrors = submit?.error && isInputError(submit.error) ? submit.error.fields : {};
+const submitMessage = submit?.error && !isInputError(submit.error) ? submit.error.message : "";
+
+const prefillNumber = value("number") || Astro.url.searchParams.get("comanda") || "";
+---
+<Shop title="Retragere din contract" description="Formularul online de retragere din contract în 14 zile, disponibil și fără cont." noindex>
+	<div class="container-x py-5 md:py-10">
+		<Breadcrumbs items={[{ label: "Retragere din contract" }]} />
+		<h1 class="h-page mt-4">Retragere din contract</h1>
+		<p class="mt-3 max-w-2xl text-muted">
+			Te poți retrage din contract în 14 zile de la primirea produselor, fără să dai un motiv. Completează formularul de mai jos:
+			primești pe email confirmarea cu data și ora, iar noi procesăm returul. Nu ai nevoie de cont.
+		</p>
+
+		<div class="mt-8 max-w-2xl">
+			{done ? (
+				<div>
+					<div class="alert alert-success" role="status">
+						<p class="font-semibold">Am primit cererea de retragere pentru comanda {done.orderNumber}.</p>
+						<p class="mt-1">Data și ora primirii: {formatDateTime(done.at)} (ora României). Confirmarea a fost trimisă pe {done.email}.</p>
+					</div>
+					<div class="card mt-4">
+						<h2 class="h-card">Ce urmează</h2>
+						<ul class="mt-3 list-disc space-y-2 pl-5 text-sm">
+							<li>Trimite produsele în cel mult 14 zile de la data de mai sus{shop.returns.address && <> la: <strong>{shop.returns.address}</strong></>}.</li>
+							<li>Poți proba produsele, dar răspunzi de diminuarea valorii lor dacă au fost manipulate mai mult decât este necesar.</li>
+							<li>Returnăm plățile în cel mult 14 zile de la data cererii, folosind aceeași metodă de plată. Pentru comenzile plătite ramburs, te contactăm pentru un IBAN.</li>
+							<li>Costul direct al returnării produselor este suportat de tine.</li>
+						</ul>
+					</div>
+					<a href="/" class="btn btn-primary mt-6">Înapoi în magazin</a>
+				</div>
+			) : found ? (
+				found.problem ? (
+					<div>
+						<div class="alert alert-warning" role="alert">{found.problem}</div>
+						<p class="mt-4 text-sm text-muted">
+							Dacă produsul are o problemă de conformitate, scrie-ne prin <a class="link" href="/contact">pagina de contact</a> și îl rezolvăm.
+						</p>
+						<a href="/retragere" class="btn btn-secondary mt-4">Încearcă altă comandă</a>
+					</div>
+				) : (
+					<form method="POST" action={`/retragere${actions.withdrawal.submit}`} class="space-y-6">
+						<input type="hidden" name="number" value={found.number} />
+						<input type="hidden" name="email" value={found.email} />
+						{submitMessage && <p class="alert alert-error" role="alert">{submitMessage}</p>}
+
+						<section aria-labelledby="produse">
+							<h2 id="produse" class="h-card">Ce produse returnezi?</h2>
+							<p class="mt-1 text-sm text-muted">Bifează produsele pe care le returnezi și cantitatea. Dacă lași toate bifele, te retragi pentru toată comanda.</p>
+							<ul class="mt-4 divide-y divide-line border-y border-line">
+								{found.items.filter((i) => i.returnable > 0).map((item) => {
+									const isChecked = typed ? Array.from(typed.getAll("items")).includes(String(item.id)) : true;
+									return (
+										<li class="flex flex-wrap items-center gap-x-4 gap-y-2 py-4">
+											<label class="check min-w-0 flex-1">
+												<input type="checkbox" name="items" value={item.id} checked={isChecked} />
+												<span>
+													<span class="font-medium">{item.name}</span>
+													<span class="block text-[0.8125rem] text-muted">
+														{[item.color, item.size && `mărimea ${item.size}`, `comandate: ${item.qty}`].filter(Boolean).join(", ")}
+													</span>
+													{item.noReturnAfterUnsealing && (
+														<span class="block text-[0.8125rem] text-warning">Produs sigilat pentru igienă: excepție de la retur după desigilare.</span>
+													)}
+												</span>
+											</label>
+											<label class="flex items-center gap-2 text-sm">
+												<span class="text-muted">Cantitate</span>
+												<input
+													class="input w-20"
+													type="number"
+													name={`qty_${item.id}`}
+													min="1"
+													max={item.returnable}
+													value={value(`qty_${item.id}`) || String(item.returnable)}
+													aria-label={`Cantitatea pentru ${item.name}`}
+												/>
+											</label>
+										</li>
+									);
+								})}
+							</ul>
+							{submitErrors.items && <p class="field-error">{submitErrors.items[0]}</p>}
+						</section>
+
+						<section aria-labelledby="date" class="grid gap-4 sm:grid-cols-2">
+							<h2 id="date" class="h-card sm:col-span-2">Datele tale</h2>
+							<Field label="Nume și prenume" name="name" required autocomplete="name" maxlength={120} value={value("name")} error={submitErrors.name?.[0]} />
+							<Field label="IBAN pentru ramburs (dacă ai plătit ramburs)" name="iban" maxlength={40} autocomplete="off" placeholder="RO49 AAAA 1B31 0075 9384 0000" value={value("iban")} hint="Opțional. Doar pentru comenzile plătite la livrare." error={submitErrors.iban?.[0]} />
+							<Field label="Motiv (opțional)" name="reason" as="textarea" rows={2} maxlength={500} value={value("reason")} error={submitErrors.reason?.[0]} wrapClass="sm:col-span-2" />
+						</section>
+
+						{siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-language="ro"></div>}
+						<div class="flex flex-wrap gap-3">
+							<button type="submit" class="btn btn-primary btn-lg">Confirmați retragerea</button>
+							<a href="/retragere" class="btn btn-ghost btn-lg">Renunță</a>
+						</div>
+						<p class="text-[0.8125rem] text-muted">
+							Către vânzătorul indicat în subsolul site-ului: mă retrag din contract pentru comanda {found.number}, produsele bifate mai sus.
+							Vezi toate condițiile în <a class="link" href="/termeni#6-dreptul-de-retragere">termeni</a>.
+						</p>
+					</form>
+				)
+			) : (
+				<form method="POST" action={`/retragere${actions.withdrawal.lookup}`} class="space-y-4">
+					{lookupMessage && <p class="alert alert-error" role="alert">{lookupMessage}</p>}
+					<p class="text-sm text-muted">Găsim comanda după numărul din emailul de confirmare și adresa de email folosită la comandă.</p>
+					<div class="grid gap-4 sm:grid-cols-2">
+						<Field label="Numărul comenzii" name="number" required inputmode="numeric" value={prefillNumber} error={lookupErrors.number?.[0]} />
+						<Field label="Email" name="email" type="email" required autocomplete="email" value={value("email")} error={lookupErrors.email?.[0]} />
+					</div>
+					{siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-language="ro"></div>}
+					<button type="submit" class="btn btn-primary btn-lg">Retrageți-vă din contract aici</button>
+					<p class="text-[0.8125rem] text-muted">
+						Ai dreptul să te retragi fără a folosi acest formular, printr-o declarație neechivocă trimisă pe email sau prin poștă.
+						Detalii în <a class="link" href="/retur">retur și schimb</a>.
+					</p>
+				</form>
+			)}
+		</div>
+
+		<aside class="mt-10 max-w-2xl rounded-lg border border-line bg-surface/50 p-5 text-sm">
+			<h2 class="flex items-center gap-2 font-semibold"><Icon name="rotate-ccw" class="size-4" /> Pe scurt</h2>
+			<ul class="mt-3 list-disc space-y-1.5 pl-5 text-muted">
+				<li>14 zile de la primire, fără motiv.</li>
+				<li>Returnezi produsele în maximum 14 zile de la anunț.</li>
+				<li>Rambursarea în cel mult 14 zile de la cerere, prin aceeași metodă de plată.</li>
+				<li>Costul returnării este suportat de tine; livrarea inițială ți-o rambursăm când returnezi toată comanda.</li>
+			</ul>
+		</aside>
+	</div>
+	{siteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+</Shop>

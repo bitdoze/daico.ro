@@ -1,0 +1,283 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/standard.css";
+
+/*
+ * daico: white walls, ink type, warm-grey photo grounds. Cherry only marks reductions and errors.
+ * One family (Archivo); display sizes use its expanded width for the fashion voice.
+ */
+@theme {
+	--color-paper: #ffffff;
+	--color-surface: #f2f0ed;
+	--color-surface-2: #e8e5e0;
+	--color-ink: #141312;
+	--color-ink-soft: #33312e;
+	--color-muted: #66625c;
+	--color-line: #e3e0da;
+	--color-line-strong: #c9c5bd;
+	--color-accent: #a3132a;
+	--color-accent-soft: #fbeef0;
+	--color-success: #1d6b3f;
+	--color-success-soft: #e9f4ee;
+	--color-warning: #7a5200;
+	--color-warning-soft: #fbf2df;
+
+	--font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+	--radius-sm: 2px;
+	--radius-md: 4px;
+	--radius-lg: 8px;
+	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+	html {
+		-webkit-text-size-adjust: 100%;
+		scroll-padding-top: 6rem;
+	}
+	body {
+		@apply bg-paper text-ink font-sans antialiased;
+		font-size: 0.9375rem;
+		line-height: 1.55;
+	}
+	::selection {
+		background: var(--color-ink);
+		color: var(--color-paper);
+	}
+	:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
+	}
+	h1, h2, h3, h4 {
+		text-wrap: balance;
+		line-height: 1.15;
+	}
+	input, select, textarea {
+		accent-color: var(--color-ink);
+	}
+	dialog {
+		color: inherit;
+	}
+	dialog::backdrop {
+		background: rgb(20 19 18 / 0.45);
+	}
+	@media (prefers-reduced-motion: reduce) {
+		*, *::before, *::after {
+			animation-duration: 0.01ms !important;
+			transition-duration: 0.01ms !important;
+			scroll-behavior: auto !important;
+		}
+	}
+}
+
+/* Display type: expanded Archivo. */
+@utility display {
+	font-stretch: 118%;
+	font-weight: 750;
+	letter-spacing: -0.025em;
+}
+
+@layer components {
+	.container-x {
+		@apply mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10;
+	}
+
+	.wordmark {
+		font-stretch: 125%;
+		font-weight: 850;
+		letter-spacing: -0.045em;
+		line-height: 1;
+	}
+	.h-page {
+		@apply display text-3xl md:text-[2.75rem];
+	}
+	.h-section {
+		@apply display text-2xl md:text-[2.125rem];
+	}
+	.h-card {
+		@apply text-base font-semibold;
+	}
+	.link {
+		@apply underline decoration-line-strong underline-offset-4 transition-[text-decoration-color] hover:decoration-ink;
+	}
+
+	.btn {
+		@apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent px-5 text-sm font-semibold whitespace-nowrap transition-[background-color,color,border-color,transform] duration-200 select-none active:translate-y-px disabled:pointer-events-none disabled:opacity-45;
+	}
+	.btn-primary {
+		@apply bg-ink text-paper hover:bg-ink-soft;
+	}
+	.btn-secondary {
+		@apply border-ink bg-transparent text-ink hover:bg-ink hover:text-paper;
+	}
+	.btn-light {
+		@apply bg-paper text-ink hover:bg-surface;
+	}
+	.btn-ghost {
+		@apply bg-transparent text-ink hover:bg-surface;
+	}
+	.btn-danger {
+		@apply border-accent bg-transparent text-accent hover:bg-accent hover:text-paper;
+	}
+	.btn-sm {
+		@apply min-h-9 px-3 text-[0.8125rem];
+	}
+	.btn-lg {
+		@apply min-h-13 px-7 text-[0.9375rem];
+	}
+	.btn-icon {
+		@apply inline-flex size-11 cursor-pointer items-center justify-center rounded-sm bg-transparent transition-colors hover:bg-surface;
+	}
+
+	.label {
+		@apply mb-1.5 block text-[0.8125rem] font-semibold;
+	}
+	.input {
+		@apply block min-h-11 w-full rounded-md border border-line-strong bg-paper px-3 py-2 text-[0.9375rem] text-ink transition-colors placeholder:text-muted hover:border-ink/50 focus:border-ink disabled:bg-surface;
+	}
+	select.input {
+		@apply pr-8;
+	}
+	textarea.input {
+		@apply min-h-28 leading-relaxed;
+	}
+	.input[aria-invalid="true"] {
+		@apply border-accent;
+	}
+	.field-error {
+		@apply mt-1 text-[0.8125rem] text-accent;
+	}
+	.hint {
+		@apply mt-1 text-[0.8125rem] text-muted;
+	}
+	.check {
+		@apply flex cursor-pointer items-start gap-3 text-sm [&>input]:mt-0.5 [&>input]:size-4 [&>input]:shrink-0;
+	}
+
+	.card {
+		@apply rounded-lg border border-line bg-paper p-5 md:p-6;
+	}
+	.table-wrap {
+		@apply overflow-x-auto;
+	}
+	.table {
+		@apply w-full text-left text-sm tabular-nums;
+		& th {
+			@apply border-b border-line-strong px-3 py-2.5 text-[0.8125rem] font-semibold whitespace-nowrap text-muted;
+		}
+		& td {
+			@apply border-b border-line px-3 py-3 align-middle;
+		}
+		& tbody tr:hover {
+			@apply bg-surface/60;
+		}
+	}
+
+	.badge {
+		@apply inline-flex items-center gap-1 rounded-sm bg-surface px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-ink;
+	}
+	.badge-success {
+		@apply bg-success-soft text-success;
+	}
+	.badge-warning {
+		@apply bg-warning-soft text-warning;
+	}
+	.badge-danger {
+		@apply bg-accent-soft text-accent;
+	}
+	.badge-ink {
+		@apply bg-ink text-paper;
+	}
+
+	.alert {
+		@apply rounded-md border border-line bg-surface px-4 py-3 text-sm;
+	}
+	.alert-error {
+		@apply border-accent/30 bg-accent-soft text-accent;
+	}
+	.alert-success {
+		@apply border-success/30 bg-success-soft text-success;
+	}
+	.alert-warning {
+		@apply border-warning/30 bg-warning-soft text-warning;
+	}
+
+	.price {
+		@apply font-semibold tabular-nums;
+	}
+	.price-sale {
+		@apply text-accent;
+	}
+	.price-old {
+		@apply font-normal text-muted line-through tabular-nums;
+	}
+
+	/* Product photographs keep a 4:5 frame on the warm grey ground. */
+	.photo {
+		@apply relative block overflow-hidden bg-surface;
+		& img {
+			@apply size-full object-cover;
+		}
+	}
+
+	.icon {
+		@apply inline-block size-5 shrink-0 align-middle;
+		& svg {
+			@apply size-full;
+		}
+	}
+
+	.prose-daico {
+		@apply max-w-[68ch] text-[1.0rem] leading-[1.7] text-ink-soft;
+		& h2 {
+			@apply display mt-10 mb-3 text-[1.5rem] text-ink;
+		}
+		& h3 {
+			@apply mt-7 mb-2 text-[1.125rem] font-bold text-ink;
+		}
+		& p, & ul, & ol, & table, & blockquote {
+			@apply mb-4;
+		}
+		& ul {
+			@apply list-disc pl-5;
+		}
+		& ol {
+			@apply list-decimal pl-5;
+		}
+		& li {
+			@apply mb-1.5;
+		}
+		& a {
+			@apply underline decoration-line-strong underline-offset-4 hover:decoration-ink;
+		}
+		& strong {
+			@apply font-semibold text-ink;
+		}
+		& table {
+			@apply w-full text-sm tabular-nums;
+			& th, & td {
+				@apply border-b border-line px-3 py-2 text-left;
+			}
+		}
+		& :first-child {
+			@apply mt-0;
+		}
+	}
+}
+
+progress.free-progress {
+	display: block;
+	width: 100%;
+	height: 4px;
+	appearance: none;
+	border: 0;
+	background: var(--color-surface-2);
+}
+progress.free-progress::-webkit-progress-bar {
+	background: var(--color-surface-2);
+}
+progress.free-progress::-webkit-progress-value {
+	background: var(--color-ink);
+	transition: width 0.4s var(--ease-out-expo);
+}
+progress.free-progress::-moz-progress-bar {
+	background: var(--color-ink);
+}

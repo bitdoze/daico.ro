@@ -1,0 +1,61 @@
+---
+import type { ProductCardData } from "../server/services/catalog";
+import Price from "./Price.astro";
+
+interface Props {
+	product: ProductCardData;
+	/** Above the fold: load eagerly. */
+	priority?: boolean;
+	sizes?: string;
+	heading?: "h2" | "h3";
+}
+const { product: p, priority = false, sizes = "(min-width: 1024px) 25vw, 50vw", heading: Heading = "h3" } = Astro.props;
+const discount = p.compareAt ? Math.round((1 - p.price / p.compareAt) * 100) : 0;
+---
+<article class="group relative">
+	<div class="photo aspect-4/5">
+		{p.image && (
+			<img
+				src={p.image.src}
+				srcset={p.image.srcset}
+				sizes={sizes}
+				width={p.image.width}
+				height={p.image.height}
+				alt={p.image.alt}
+				loading={priority ? "eager" : "lazy"}
+				fetchpriority={priority ? "high" : undefined}
+				class="transition-[opacity,transform] duration-500 ease-(--ease-out-expo) group-hover:scale-[1.02]"
+			/>
+		)}
+		{p.hoverImage && (
+			<img
+				src={p.hoverImage.src}
+				srcset={p.hoverImage.srcset}
+				sizes={sizes}
+				width={p.hoverImage.width}
+				height={p.hoverImage.height}
+				alt=""
+				loading="lazy"
+				class="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 max-lg:hidden"
+			/>
+		)}
+		<div class="absolute top-2 left-2 flex flex-col items-start gap-1">
+			{p.soldOut ? (
+				<span class="badge bg-paper">Stoc epuizat</span>
+			) : (
+				<>
+					{discount > 0 && <span class="badge bg-accent text-paper">-{discount}%</span>}
+					{p.isNew && <span class="badge bg-paper">Nou</span>}
+				</>
+			)}
+		</div>
+	</div>
+	<div class="pt-3">
+		{p.brand && <p class="text-xs font-semibold text-muted">{p.brand}</p>}
+		<Heading class="text-sm font-medium">
+			<a href={p.href} class="after:absolute after:inset-0 group-hover:underline underline-offset-4">{p.name}</a>
+		</Heading>
+		<Price price={p.price} compareAt={p.compareAt} from={p.priceVaries} class="mt-1 text-sm" />
+		{p.colors.length > 1 && <p class="mt-1 text-xs text-muted">{p.colors.length} culori</p>}
+	</div>
+</article>

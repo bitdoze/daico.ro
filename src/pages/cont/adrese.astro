@@ -1,0 +1,83 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Field from "../../components/Field.astro";
+import Account from "../../layouts/Account.astro";
+import { getDb } from "../../server/env";
+import { listAddresses } from "../../server/services/account";
+import { COUNTIES } from "../../shared/labels";
+
+const save = Astro.getActionResult(actions.account.saveAddress);
+const makeDefault = Astro.getActionResult(actions.account.setDefaultAddress);
+const remove = Astro.getActionResult(actions.account.deleteAddress);
+const done = [
+	[save, "Adresa a fost salvată."],
+	[makeDefault, "Adresa implicită a fost schimbată."],
+	[remove, "Adresa a fost ștearsă."],
+] as const;
+for (const [result, message] of done) {
+	if (result && !result.error) return Astro.redirect(`/cont/adrese?ok=${encodeURIComponent(message)}`);
+}
+const errors = isInputError(save?.error) ? save.error.fields : {};
+const failure = [save, makeDefault, remove].find((r) => r?.error && !isInputError(r.error))?.error?.message;
+
+const addresses = await listAddresses(getDb(), Astro.locals.user!.id);
+const editing = addresses.find((a) => a.id === Number(Astro.url.searchParams.get("editare")));
+const saveUrl = `/cont/adrese${actions.account.saveAddress}${editing ? `&editare=${editing.id}` : ""}`;
+---
+<Account title="Adrese">
+	{failure && <p class="alert alert-error mb-6" role="alert">{failure}</p>}
+	{addresses.length === 0 && <p class="mb-6 text-muted">Nu ai salvat nicio adresă.</p>}
+	<ul class="mb-10 grid gap-4 md:grid-cols-2">
+		{addresses.map((address) => (
+			<li class="card flex flex-col gap-3">
+				<div class="flex flex-wrap items-center gap-2">
+					<h2 class="h-card">{address.label || address.name}</h2>
+					{address.isDefault && <span class="badge">Implicită</span>}
+				</div>
+				<address class="flex-1 text-sm not-italic">
+					{address.name}, {address.phone}<br />
+					{address.street}<br />
+					{address.city}, {address.county} {address.postalCode}
+				</address>
+				<div class="flex flex-wrap gap-2">
+					<a class="btn btn-secondary" href={`/cont/adrese?editare=${address.id}#formular`}>Modifică</a>
+					{!address.isDefault && (
+						<form method="POST" action={actions.account.setDefaultAddress}>
+							<input type="hidden" name="id" value={address.id} />
+							<button class="btn btn-ghost">Fă implicită</button>
+						</form>
+					)}
+					<form method="POST" action={actions.account.deleteAddress}>
+						<input type="hidden" name="id" value={address.id} />
+						<button class="btn btn-ghost" aria-label={`Șterge adresa ${address.label || address.street}`}>Șterge</button>
+					</form>
+				</div>
+			</li>
+		))}
+	</ul>
+
+	<section id="formular" aria-labelledby="titlu-formular" class="max-w-xl">
+		<h2 id="titlu-formular" class="h-section mb-4">{editing ? "Modifică adresa" : "Adaugă o adresă"}</h2>
+		<form method="POST" action={saveUrl} class="grid gap-4 sm:grid-cols-2">
+			{editing && <input type="hidden" name="id" value={editing.id} />}
+			<Field wrapClass="sm:col-span-2" label="Denumire (opțional)" name="label" maxlength={40} placeholder="Acasă, Birou" value={editing?.label} error={errors.label?.[0]} />
+			<Field label="Nume și prenume" name="name" autocomplete="name" required maxlength={100} value={editing?.name ?? Astro.locals.user!.name} error={errors.name?.[0]} />
+			<Field label="Telefon" name="phone" type="tel" autocomplete="tel" required maxlength={18} pattern="\+?[0-9][0-9 .\-]{8,17}" value={editing?.phone ?? Astro.locals.user!.phone ?? ""} error={errors.phone?.[0]} />
+			<Field as="select" label="Județ" name="county" required error={errors.county?.[0]}>
+				<option value="">Alege județul</option>
+				{COUNTIES.map((county) => <option value={county} selected={county === editing?.county}>{county}</option>)}
+			</Field>
+			<Field label="Localitate" name="city" autocomplete="address-level2" required maxlength={100} value={editing?.city} error={errors.city?.[0]} />
+			<Field wrapClass="sm:col-span-2" label="Stradă, număr, bloc, apartament" name="street" autocomplete="street-address" required maxlength={200} value={editing?.street} error={errors.street?.[0]} />
+			<Field label="Cod poștal (opțional)" name="postalCode" autocomplete="postal-code" inputmode="numeric" maxlength={6} pattern="[0-9]{6}" value={editing?.postalCode} error={errors.postalCode?.[0]} />
+			<label class="check sm:col-span-2">
+				<input type="checkbox" name="isDefault" checked={editing?.isDefault} />
+				<span>Folosește ca adresă implicită</span>
+			</label>
+			<div class="flex flex-wrap gap-3 sm:col-span-2">
+				<button class="btn btn-primary">{editing ? "Salvează modificările" : "Adaugă adresa"}</button>
+				{editing && <a class="btn btn-ghost" href="/cont/adrese">Renunță</a>}
+			</div>
+		</form>
+	</section>
+</Account>

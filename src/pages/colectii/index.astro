@@ -1,0 +1,51 @@
+---
+import { asc, eq, sql } from "drizzle-orm";
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import Shop from "../../layouts/Shop.astro";
+import { getDb, mediaBase } from "../../server/env";
+import { collections } from "../../server/db/schema";
+import { listingPicture } from "../../lib/pictures";
+
+const db = getDb();
+const list = await db
+	.select({ c: collections, n: sql<number>`(SELECT COUNT(*) FROM collection_products cp JOIN products p ON p.id = cp.product_id AND p.status = 'active' WHERE cp.collection_id = ${collections.id})` })
+	.from(collections)
+	.orderBy(asc(collections.position), asc(collections.name))
+	.where(sql`EXISTS (SELECT 1 FROM collection_products cp JOIN products p ON p.id = cp.product_id AND p.status = 'active' WHERE cp.collection_id = ${collections.id})`);
+---
+<Shop title="Colecții" description="Colecții tematice daico: produse alese pe ocazie și anotimp.">
+	<div class="container-x py-5 md:py-8">
+		<Breadcrumbs items={[{ label: "Colecții" }]} />
+		<header class="mt-4 mb-8">
+			<h1 class="h-page">Colecții</h1>
+			<p class="mt-2 max-w-2xl text-muted">Selecții gândite pentru o ocazie: de la ținute de birou la ieșiri de seară.</p>
+		</header>
+		{list.length > 0 ? (
+			<ul class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+				{list.map(({ c, n }) => {
+					const pic = listingPicture(mediaBase(), c.imageKey, c.name);
+					return (
+						<li>
+							<a href={`/colectii/${c.slug}`} class="group block">
+								<div class="photo aspect-4/3">
+									{pic ? (
+										<img src={pic.src} srcset={pic.srcset} sizes="(min-width: 1024px) 30vw, 90vw" width="1200" height="900" alt="" loading="lazy" class="transition-transform duration-500 ease-(--ease-out-expo) group-hover:scale-[1.02]" />
+									) : (
+										<div class="flex size-full items-end bg-surface-2 p-6"><span class="display text-3xl">{c.name}</span></div>
+									)}
+								</div>
+								<h2 class="mt-4 text-lg font-semibold group-hover:underline underline-offset-4">{c.name}</h2>
+								<p class="mt-1 text-sm text-muted">{c.description || `${n} ${n === 1 ? "produs" : "produse"}`}</p>
+							</a>
+						</li>
+					);
+				})}
+			</ul>
+		) : (
+			<div class="rounded-lg border border-dashed border-line-strong px-6 py-14 text-center">
+				<p class="display text-xl">Nu sunt colecții publicate momentan.</p>
+				<a href="/noutati" class="btn btn-primary mt-5">Vezi noutățile</a>
+			</div>
+		)}
+	</div>
+</Shop>

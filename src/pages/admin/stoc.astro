@@ -1,0 +1,189 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Icon from "../../components/Icon.astro";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { listStock, movementHistory, STOCK_PAGE } from "../../server/services/catalog-admin";
+import { getSettings } from "../../server/services/settings";
+import { formatDateTime } from "../../shared/format";
+
+const db = getDb();
+const shop = await getSettings(db);
+const params = Astro.url.searchParams;
+const q = (params.get("q") ?? "").trim();
+const low = params.get("putine") === "1";
+const page = Math.max(1, Number(params.get("pagina")) || 1);
+const variantId = Number(params.get("varianta")) || null;
+
+const [listing, history] = await Promise.all([
+	listStock(db, { q, low, threshold: shop.stock.lowThreshold, page }),
+	variantId ? movementHistory(db, variantId) : Promise.resolve(null),
+]);
+const pages = Math.max(1, Math.ceil(listing.total / STOCK_PAGE));
+const adjust = Astro.getActionResult(actions.adminCatalog.adjustStock);
+if (adjust && !adjust.error) return Astro.redirect(`/admin/stoc?ok=${encodeURIComponent("Stocul a fost corectat.")}`);
+const adjustError = adjust?.error ? (isInputError(adjust.error) ? Object.values(adjust.error.fields).flat().filter(Boolean).join(" ") : adjust.error.message) : "";
+
+const preview = Astro.getActionResult(actions.adminCatalog.importPreview);
+const applied = Astro.getActionResult(actions.adminCatalog.importApply);
+const appliedData = applied && !applied.error ? applied.data : null;
+if (appliedData) {
+	return Astro.redirect(`/admin/stoc?ok=${encodeURIComponent(`Import aplicat: ${appliedData.applied} rânduri actualizate${appliedData.failed.length ? `, ${appliedData.failed.length} respinse` : ""}.`)}`);
+}
+const importError = [preview, applied].find((r) => r?.error)?.error;
+const importMessage = importError ? (isInputError(importError) ? "Alege fișierul CSV." : importError.message) : "";
+const previewData = preview && !preview.error ? preview.data : null;
+const failedRows = appliedData?.failed ?? [];
+
+const href = (p: number) => {
+	const sp = new URLSearchParams();
+	if (q) sp.set("q", q);
+	if (low) sp.set("putine", "1");
+	if (p > 1) sp.set("pagina", String(p));
+	const s = sp.toString();
+	return `/admin/stoc${s ? `?${s}` : ""}`;
+};
+const REASON_LABEL: Record<string, string> = {
+	rezervare: "Rezervare comandă", eliberare: "Eliberare rezervare", vanzare: "Vânzare", corectie: "Corecție admin",
+	blocare: "Blocare", scoatere: "Scoatere din stoc", receptie_retur: "Recepție retur", retur_vandabil: "Retur vandabil",
+	refuz: "Colet refuzat", expirare: "Rezervare expirată", retur: "Retur la furnizor",
+};
+---
+<Admin title="Stoc" error={adjustError || importMessage}>
+	<form method="GET" action="/admin/stoc" class="mb-4 flex flex-wrap items-end gap-3">
+		<label class="block text-sm"><span class="label">Caută după produs sau SKU</span><input class="input min-h-10 py-1.5" name="q" value={q} placeholder="ex: DC-PAN-002" /></label>
+		<label class="check pb-2.5"><input type="checkbox" name="putine" value="1" checked={low} /> Doar stoc mic (≤ {shop.stock.lowThreshold})</label>
+		<button type="submit" class="btn btn-secondary">Filtrează</button>
+		{(q || low) && <a href="/admin/stoc" class="btn btn-ghost">Șterge</a>}
+		<a href="/admin/stoc/export" class="btn btn-ghost ml-auto"><Icon name="download" class="size-4" /> Descarcă CSV</a>
+	</form>
+
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr><th>Produs / variantă</th><th>SKU</th><th class="text-right">Fizic</th><th class="text-right">Rezervat</th><th class="text-right">Indisponibil</th><th class="text-right">Disponibil</th><th>Corecție rapidă</th><th></th></tr>
+				</thead>
+				<tbody>
+					{listing.rows.length === 0 && <tr><td colspan="8" class="py-10 text-center text-muted">Nicio variantă găsită.</td></tr>}
+					{listing.rows.map((row) => {
+						const avail = row.onHand - row.reserved - row.unavailable;
+						return (
+							<tr>
+								<td>
+									<a href={`/admin/produse/${row.productId}`} class="font-medium hover:underline">{row.name}</a>
+									<p class="text-xs text-muted">{[row.color, row.size].filter(Boolean).join(" / ") || "—"}</p>
+								</td>
+								<td class="font-mono text-xs">{row.sku}</td>
+								<td class="text-right">{row.onHand}</td>
+								<td class="text-right">{row.reserved}</td>
+								<td class="text-right">{row.unavailable}</td>
+								<td class="text-right"><span class:list={[avail <= shop.stock.lowThreshold ? "font-semibold text-accent" : "font-semibold"]}>{avail}</span></td>
+								<td>
+									<form method="POST" action={`/admin/stoc${actions.adminCatalog.adjustStock}`} class="flex items-center gap-1.5">
+										<input type="hidden" name="variantId" value={row.id} />
+										<input class="input min-h-9 w-16 py-1 text-sm" name="delta" placeholder="+3" aria-label={`Diferență pentru ${row.sku}`} />
+										<input class="input min-h-9 w-14 py-1 text-sm" name="writeOff" placeholder="0" aria-label={`Cantitate scoasă din stoc ${row.sku}`} />
+										<input class="input min-h-9 w-28 py-1 text-sm" name="note" placeholder="motiv" aria-label={`Notă pentru ${row.sku}`} />
+										<button type="submit" class="btn btn-secondary btn-sm">OK</button>
+									</form>
+								</td>
+								<td><a href={`/admin/stoc?varianta=${row.id}`} class="btn btn-ghost btn-sm">Istoric</a></td>
+							</tr>
+						);
+					})}
+				</tbody>
+			</table>
+		</div>
+	</div>
+
+	<div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+		<span>{listing.total} variante · diferențe: +3 adaugă 3 bucăți, -1 scade 1; „scoatere" (write-off) scoate unități defecte din fizic și indisponibil.</span>
+		{pages > 1 && (
+			<div class="flex items-center gap-1.5">
+				{page > 1 && <a href={href(page - 1)} class="btn btn-secondary btn-sm">Anterioară</a>}
+				<span>Pagina {page} din {pages}</span>
+				{page < pages && <a href={href(page + 1)} class="btn btn-secondary btn-sm">Următoarea</a>}
+			</div>
+		)}
+	</div>
+
+	{history && (
+		<section class="card mt-6" aria-labelledby="istoric">
+			<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+				<h2 id="istoric" class="h-card">Istoric stoc — {history.variant.name} <span class="font-normal text-muted">({history.variant.sku})</span></h2>
+				<a href="/admin/stoc" class="btn btn-ghost btn-sm">Închide</a>
+			</div>
+			{history.movements.length === 0 ? (
+				<p class="text-sm text-muted">Nicio mișcare încă.</p>
+			) : (
+				<div class="table-wrap">
+					<table class="table">
+						<thead><tr><th>Data</th><th>Motiv</th><th class="text-right">Fizic</th><th class="text-right">Rezervat</th><th class="text-right">Indisponibil</th><th>Notă</th><th>Cine</th></tr></thead>
+						<tbody>
+							{history.movements.map((m) => (
+								<tr>
+									<td class="whitespace-nowrap">{formatDateTime(m.at)}</td>
+									<td>{REASON_LABEL[m.reason] ?? m.reason}{m.orderId && <> <a class="link text-xs" href={`/admin/comenzi/${m.orderId}`}>comandă</a></>}</td>
+									<td class="text-right">{m.onHand > 0 ? `+${m.onHand}` : m.onHand}</td>
+									<td class="text-right">{m.reserved > 0 ? `+${m.reserved}` : m.reserved}</td>
+									<td class="text-right">{m.unavailable > 0 ? `+${m.unavailable}` : m.unavailable}</td>
+									<td>{m.note || "—"}</td>
+									<td>{m.actor || "sistem"}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			)}
+		</section>
+	)}
+
+	<section class="card mt-6" aria-labelledby="import">
+		<h2 id="import" class="h-card">Import CSV (prețuri, identificatori, stoc)</h2>
+		<p class="mt-1 mb-4 text-sm text-muted">
+			Exportă CSV-ul, modifică prețurile sau cantitățile și încarcă-l înapoi. Vezi o previzualizare înainte de aplicare; stocul se aplică
+			ca diferență față de valoarea din fișier și se anulează dacă stocul s-a schimbat între timp. Se potrivesc doar rândurile cu SKU existent.
+		</p>
+		<form method="POST" action={`/admin/stoc${actions.adminCatalog.importPreview}`} class="flex flex-wrap items-end gap-3">
+			<label class="block text-sm"><span class="label">Fișier CSV</span><input type="file" name="file" accept=".csv,text/csv" required class="block text-sm file:mr-3 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-3 file:py-2 file:text-sm file:font-semibold file:text-paper" /></label>
+			<button type="submit" class="btn btn-secondary">Previzualizează</button>
+		</form>
+
+		{previewData && (
+			<div class="mt-5">
+				<p class="mb-2 text-sm"><strong>{previewData.rows.length}</strong> rânduri cu modificări, <strong>{previewData.unchanged}</strong> neschimbate, <strong>{previewData.errors.length}</strong> erori.</p>
+				{previewData.errors.length > 0 && (
+					<ul class="alert alert-error mb-3 list-disc pl-5 text-sm">
+						{previewData.errors.map((e) => <li>Rândul {e.line} ({e.sku || "fără SKU"}): {e.message}</li>)}
+					</ul>
+				)}
+				{previewData.rows.length > 0 ? (
+					<>
+						<div class="table-wrap">
+							<table class="table">
+								<thead><tr><th>Rând</th><th>SKU</th><th>Produs</th><th>Modificări</th></tr></thead>
+								<tbody>
+									{previewData.rows.map((r) => (
+										<tr><td>{r.line}</td><td class="font-mono text-xs">{r.sku}</td><td>{r.name}</td><td>{r.differences.join("; ")}</td></tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+						<form method="POST" action={`/admin/stoc${actions.adminCatalog.importApply}`} class="mt-4">
+							<input type="hidden" name="changes" value={JSON.stringify(previewData.changes)} />
+							<button type="submit" class="btn btn-primary">Aplică modificările ({previewData.rows.length})</button>
+						</form>
+					</>
+				) : (
+					<p class="text-sm text-muted">Nicio modificare de aplicat.</p>
+				)}
+			</div>
+		)}
+		{failedRows.length > 0 && (
+			<ul class="alert alert-error mt-3 list-disc pl-5 text-sm">
+				{failedRows.map((f) => <li>Rândul {f.line} ({f.sku}): {f.message}</li>)}
+			</ul>
+		)}
+	</section>
+</Admin>

@@ -1,0 +1,128 @@
+---
+import type { CategoryNode } from "../server/services/catalog";
+import type { ShopSettings } from "../server/services/settings";
+import CartDrawer from "../islands/CartDrawer";
+import Icon from "./Icon.astro";
+
+interface Props {
+	categories: CategoryNode[];
+	shop: ShopSettings;
+	cartCount: number;
+	minimal: boolean;
+}
+const { categories, shop, cartCount, minimal } = Astro.props;
+const path = Astro.url.pathname;
+const links = [
+	{ href: "/noutati", label: "Noutăți" },
+	...categories.map((c) => ({ href: c.path, label: c.name, children: c.children })),
+	{ href: "/reduceri", label: "Reduceri", sale: true },
+	{ href: "/blog", label: "Blog" },
+];
+const current = (href: string) => path === href || path.startsWith(`${href}/`);
+---
+{!minimal && shop.home.announcement && (
+	<p class="bg-ink px-4 py-2 text-center text-[0.8125rem] font-medium text-paper">{shop.home.announcement}</p>
+)}
+<header class="sticky top-0 z-30 border-b border-line bg-paper">
+	<div class="container-x grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-4 lg:h-18 lg:grid-cols-[auto_1fr_auto] lg:gap-10">
+		<div class="flex lg:hidden">
+			{!minimal && (
+				<button type="button" class="btn-icon -ml-2" aria-label="Deschide meniul" data-menu-open>
+					<Icon name="menu" />
+				</button>
+			)}
+		</div>
+		<a href="/" class="wordmark text-[1.75rem] lg:text-[2rem]" aria-label="daico, prima pagină">daico</a>
+		{minimal ? (
+			<span class="justify-self-end text-sm font-semibold text-muted">
+				<span class="hidden sm:inline">Comandă securizată</span>
+			</span>
+		) : (
+			<>
+				<nav class="hidden h-full justify-center lg:flex" aria-label="Meniu principal">
+					<ul class="flex h-full items-stretch gap-1">
+						{links.map((link) => (
+							<li class="group relative flex items-center">
+								<a
+									href={link.href}
+									aria-current={current(link.href) ? "page" : undefined}
+									class:list={[
+										"flex h-full items-center border-b-2 border-transparent px-3 text-sm font-semibold transition-colors hover:border-ink aria-[current=page]:border-ink",
+										"sale" in link && "text-accent",
+									]}
+								>
+									{link.label}
+								</a>
+								{"children" in link && link.children && link.children.length > 0 && (
+									<div class="invisible absolute top-full left-0 z-40 min-w-56 border border-line bg-paper py-2 opacity-0 shadow-[0_18px_40px_-20px_rgb(20_19_18/0.35)] transition-[opacity,visibility] duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+										<ul>
+											{link.children.map((child) => (
+												<li>
+													<a href={`${link.href}/${child.slug}`} class="block px-4 py-2 text-sm hover:bg-surface">{child.name}</a>
+												</li>
+											))}
+											<li>
+												<a href={link.href} class="block px-4 py-2 text-sm font-semibold hover:bg-surface">Toate: {link.label}</a>
+											</li>
+										</ul>
+									</div>
+								)}
+							</li>
+						))}
+					</ul>
+				</nav>
+				<div class="flex items-center justify-self-end">
+					<a href="/cauta" class="btn-icon" aria-label="Caută"><Icon name="search" /></a>
+					<a href="/cont" class="btn-icon max-sm:hidden" aria-label={Astro.locals.user ? "Contul meu" : "Autentificare"}>
+						<Icon name="user" />
+					</a>
+					<a href="/cont/favorite" class="btn-icon max-sm:hidden" aria-label="Favorite"><Icon name="heart" /></a>
+					<CartDrawer client:load initialCount={cartCount} freeThreshold={shop.shipping.freeThreshold} />
+				</div>
+			</>
+		)}
+	</div>
+</header>
+{!minimal && (
+	<dialog id="meniu" class="m-0 h-dvh max-h-dvh w-full max-w-sm bg-paper p-0 open:flex open:flex-col" aria-label="Meniu">
+		<div class="flex items-center justify-between border-b border-line px-4 py-3">
+			<span class="wordmark text-2xl">daico</span>
+			<button type="button" class="btn-icon" aria-label="Închide meniul" data-menu-close><Icon name="x" /></button>
+		</div>
+		<nav class="flex-1 overflow-y-auto px-4 py-2" aria-label="Meniu mobil">
+			{links.map((link) =>
+				"children" in link && link.children && link.children.length > 0 ? (
+					<details class="group border-b border-line" open={current(link.href)}>
+						<summary class="flex cursor-pointer list-none items-center justify-between py-3.5 text-lg font-semibold">
+							{link.label}
+							<Icon name="chevron-down" class="transition-transform group-open:rotate-180" />
+						</summary>
+						<ul class="pb-3">
+							<li><a href={link.href} class="block py-2">Toate: {link.label}</a></li>
+							{link.children.map((child) => (
+								<li><a href={`${link.href}/${child.slug}`} class="block py-2">{child.name}</a></li>
+							))}
+						</ul>
+					</details>
+				) : (
+					<a href={link.href} class:list={["block border-b border-line py-3.5 text-lg font-semibold", "sale" in link && "text-accent"]}>
+						{link.label}
+					</a>
+				),
+			)}
+			<a href="/cont" class="flex items-center gap-3 py-3.5"><Icon name="user" /> {Astro.locals.user ? "Contul meu" : "Intră în cont"}</a>
+			<a href="/cont/favorite" class="flex items-center gap-3 py-3.5"><Icon name="heart" /> Favorite</a>
+		</nav>
+	</dialog>
+)}
+
+<script>
+	const menu = document.getElementById("meniu");
+	if (menu instanceof HTMLDialogElement) {
+		document.querySelector("[data-menu-open]")?.addEventListener("click", () => menu.showModal());
+		menu.addEventListener("click", (event) => {
+			const target = event.target as HTMLElement;
+			if (target === menu || target.closest("[data-menu-close]")) menu.close();
+		});
+	}
+</script>

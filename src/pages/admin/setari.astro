@@ -1,0 +1,98 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { getSettings } from "../../server/services/settings";
+
+const db = getDb();
+const shop = await getSettings(db);
+const save = Astro.getActionResult(actions.adminOrders.saveSettings);
+if (save && !save.error) return Astro.redirect(`/admin/setari?ok=${encodeURIComponent("Setările au fost salvate.")}`);
+const image = Astro.getActionResult(actions.adminOrders.saveHomeImage);
+if (image && !image.error) return Astro.redirect(`/admin/setari?ok=${encodeURIComponent("Imaginea a fost actualizată.")}`);
+const failed = [save, image].find((r) => r?.error)?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+const v = (name: string, fallback: string) => typed?.get(name)?.toString() ?? fallback;
+const checked = (name: string, fallback: boolean) => (typed ? typed.get(name) !== null : fallback);
+const lei = (bani: number | null) => (bani === null ? "" : (bani / 100).toFixed(2).replace(".", ","));
+const c = shop.company;
+---
+<Admin title="Setări" error={error}>
+	<form method="POST" action={`/admin/setari${actions.adminOrders.saveSettings}`} class="max-w-4xl space-y-6">
+		<section class="card space-y-4" aria-labelledby="firma">
+			<h2 id="firma" class="h-card">Datele firmei</h2>
+			<p class="text-sm text-muted">Apar în subsolul site-ului, în emailuri, pe termeni și în informarea de la checkout. Completează-le înainte de lansare.</p>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="block text-sm sm:col-span-2"><span class="label">Denumire</span><input class="input" name="company_name" required maxlength={120} value={v("company_name", c.name)} /></label>
+				<label class="block text-sm"><span class="label">CUI</span><input class="input" name="company_cui" maxlength={20} value={v("company_cui", c.cui)} /></label>
+				<label class="block text-sm"><span class="label">Registrul Comerțului</span><input class="input" name="company_regCom" maxlength={40} value={v("company_regCom", c.regCom)} /></label>
+				<label class="block text-sm sm:col-span-2"><span class="label">Sediu</span><input class="input" name="company_address" maxlength={200} value={v("company_address", c.address)} /></label>
+				<label class="block text-sm"><span class="label">Telefon</span><input class="input" name="company_phone" maxlength={40} value={v("company_phone", c.phone)} /></label>
+				<label class="block text-sm"><span class="label">Email public</span><input class="input" type="email" name="company_email" maxlength={200} value={v("company_email", c.email)} /></label>
+				<label class="block text-sm"><span class="label">IBAN (pentru transferuri)</span><input class="input" name="company_iban" maxlength={40} value={v("company_iban", c.iban)} /></label>
+				<label class="block text-sm"><span class="label">Banca</span><input class="input" name="company_bank" maxlength={80} value={v("company_bank", c.bank)} /></label>
+			</div>
+			<label class="check"><input type="checkbox" name="vat_payer" checked={checked("vat_payer", shop.vat.payer)} /> Suntem plătitori de TVA</label>
+		</section>
+
+		<section class="card space-y-4" aria-labelledby="livrare">
+			<h2 id="livrare" class="h-card">Livrare și retur</h2>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="block text-sm"><span class="label">Cost livrare (lei)</span><input class="input" name="shipping_fee" inputmode="decimal" required value={v("shipping_fee", lei(shop.shipping.fee))} /></label>
+				<label class="block text-sm"><span class="label">Livrare gratuită peste (lei, gol = niciodată)</span><input class="input" name="shipping_freeThreshold" inputmode="decimal" value={v("shipping_freeThreshold", lei(shop.shipping.freeThreshold))} /></label>
+				<label class="block text-sm"><span class="label">Termen estimat (text afișat)</span><input class="input" name="shipping_estimate" maxlength={80} value={v("shipping_estimate", shop.shipping.estimate)} /></label>
+				<label class="block text-sm"><span class="label">Zile pentru schimb de mărime</span><input class="input" type="number" name="returns_exchangeDays" min="1" max="30" value={v("returns_exchangeDays", String(shop.returns.exchangeDays))} /></label>
+				<label class="block text-sm sm:col-span-2"><span class="label">Adresa de retur (afișată în emailuri)</span><input class="input" name="returns_address" maxlength={300} value={v("returns_address", shop.returns.address)} /></label>
+			</div>
+		</section>
+
+		<section class="card space-y-4" aria-labelledby="checkout">
+			<h2 id="checkout" class="h-card">Checkout</h2>
+			<label class="check"><input type="checkbox" name="checkout_paused" checked={checked("checkout_paused", shop.checkout.paused)} /> Suspendă comenzile noi</label>
+			<label class="block text-sm"><span class="label">Mesaj afișat când comenzile sunt suspendate</span><input class="input" name="checkout_pauseMessage" maxlength={300} value={v("checkout_pauseMessage", shop.checkout.pauseMessage)} /></label>
+			<label class="check"><input type="checkbox" name="checkout_bankTransfer" checked={checked("checkout_bankTransfer", shop.checkout.bankTransfer)} /> Oferă plata prin transfer bancar</label>
+			<div class="grid gap-4 sm:grid-cols-3">
+				<label class="block text-sm"><span class="label">Zile de plată pentru transfer</span><input class="input" type="number" name="checkout_transferDays" min="1" max="14" value={v("checkout_transferDays", String(shop.checkout.transferDays))} /></label>
+				<label class="block text-sm"><span class="label">Confirmare telefonică peste (lei, gol = niciodată)</span><input class="input" name="checkout_phoneConfirmAbove" inputmode="decimal" value={v("checkout_phoneConfirmAbove", lei(shop.checkout.phoneConfirmAbove))} /></label>
+				<label class="block text-sm"><span class="label">Prag stoc mic</span><input class="input" type="number" name="stock_lowThreshold" min="0" max="100" value={v("stock_lowThreshold", String(shop.stock.lowThreshold))} /></label>
+			</div>
+			<p class="text-xs text-muted">Plata cu cardul apare la checkout doar când cheile Stripe sunt configurate ca secrete ale Worker-ului.</p>
+		</section>
+
+		<section class="card space-y-4" aria-labelledby="pagina">
+			<h2 id="pagina" class="h-card">Prima pagină</h2>
+			<label class="block text-sm"><span class="label">Anunț în bara de sus (gol = ascuns)</span><input class="input" name="home_announcement" maxlength={160} value={v("home_announcement", shop.home.announcement)} /></label>
+			<label class="block text-sm"><span class="label">Titlu principal (H1)</span><input class="input" name="home_heroTitle" maxlength={160} value={v("home_heroTitle", shop.home.heroTitle)} /></label>
+			<label class="block text-sm"><span class="label">Text sub titlu</span><textarea class="input" name="home_heroText" rows={2} maxlength={400}>{v("home_heroText", shop.home.heroText)}</textarea></label>
+			<div class="grid gap-4 sm:grid-cols-3">
+				<label class="block text-sm"><span class="label">Text buton</span><input class="input" name="home_heroCtaLabel" maxlength={40} value={v("home_heroCtaLabel", shop.home.heroCtaLabel)} /></label>
+				<label class="block text-sm"><span class="label">Link buton</span><input class="input" name="home_heroCtaHref" maxlength={200} value={v("home_heroCtaHref", shop.home.heroCtaHref)} /></label>
+				<label class="block text-sm"><span class="label">Text alternativ al imaginii</span><input class="input" name="home_heroAlt" maxlength={200} value={v("home_heroAlt", shop.home.heroAlt)} /></label>
+			</div>
+		</section>
+
+		<div class="sticky bottom-4 z-10 flex gap-2 rounded-lg border border-line bg-paper p-3 shadow-lg">
+			<button type="submit" class="btn btn-primary">Salvează setările</button>
+			<a href="/admin" class="btn btn-ghost">Renunță</a>
+		</div>
+	</form>
+
+	<section class="mt-6 max-w-4xl rounded-lg border border-line bg-paper p-5" aria-labelledby="imagini">
+		<h2 id="imagini" class="h-card mb-3">Imaginile primei pagini</h2>
+		<div class="grid gap-6 sm:grid-cols-2">
+			{[
+				{ target: "heroImage" as const, label: "Imagine principală (desktop)", src: shop.home.heroImage },
+				{ target: "heroImageMobile" as const, label: "Imagine principală (mobil)", src: shop.home.heroImageMobile },
+			].map((item) => (
+				<form method="POST" action={`/admin/setari${actions.adminOrders.saveHomeImage}`} class="space-y-3">
+					<input type="hidden" name="target" value={item.target} />
+					<p class="text-sm font-semibold">{item.label}</p>
+					{item.src && <img src={item.src} alt="" width="400" height="300" class="photo aspect-4/3 w-full max-w-xs rounded-sm" />}
+					<input type="file" name="file" accept="image/jpeg,image/png,image/webp,image/avif" required class="block max-w-full text-sm file:mr-2 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-paper" />
+					<button type="submit" class="btn btn-secondary btn-sm">Încarcă imaginea</button>
+				</form>
+			))}
+		</div>
+	</section>
+</Admin>

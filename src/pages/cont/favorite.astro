@@ -1,0 +1,35 @@
+---
+import { actions } from "astro:actions";
+import ProductCard from "../../components/ProductCard.astro";
+import Account from "../../layouts/Account.astro";
+import { getDb, mediaBase } from "../../server/env";
+import { favoriteIds } from "../../server/services/account";
+import { productCards } from "../../server/services/catalog";
+
+const removed = Astro.getActionResult(actions.account.removeFavorite);
+if (removed && !removed.error) return Astro.redirect(`/cont/favorite?ok=${encodeURIComponent("Produsul a fost scos din favorite.")}`);
+
+const db = getDb();
+const products = await productCards(db, mediaBase(), await favoriteIds(db, Astro.locals.user!.id));
+---
+<Account title="Favorite">
+	{removed?.error && <p class="alert alert-error mb-6" role="alert">{removed.error.message}</p>}
+	{products.length ? (
+		<ul class="grid grid-cols-2 gap-x-3 gap-y-8 md:grid-cols-3 md:gap-x-5">
+			{products.map((product) => (
+				<li class="flex flex-col gap-2">
+					<div class="flex-1"><ProductCard product={product} sizes="(min-width: 768px) 25vw, 50vw" heading="h2" /></div>
+					<form method="POST" action={actions.account.removeFavorite}>
+						<input type="hidden" name="productId" value={product.id} />
+						<button class="btn btn-ghost w-full" aria-label={`Scoate ${product.name} din favorite`}>Scoate</button>
+					</form>
+				</li>
+			))}
+		</ul>
+	) : (
+		<div class="card">
+			<p class="mb-4">Nu ai produse favorite. Le adaugi din pagina unui produs.</p>
+			<a class="btn btn-primary" href="/noutati">Vezi noutățile</a>
+		</div>
+	)}
+</Account>

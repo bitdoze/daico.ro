@@ -1,0 +1,15 @@
+---
+interface Props { class?: string }
+---
+<button type="button" class={Astro.props.class ?? "btn btn-ghost btn-sm"} data-sign-out>
+	<slot>Deconectare</slot>
+</button>
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>("[data-sign-out]")) {
+		button.addEventListener("click", async () => {
+			button.disabled = true;
+			await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+			location.assign("/");
+		});
+	}
+</script>

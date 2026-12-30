@@ -1,0 +1,38 @@
+---
+import "../styles/global.css";
+import { env } from "cloudflare:workers";
+import type { SeoProps } from "./seo";
+
+type Props = SeoProps;
+
+const { title, description, canonical, noindex = false, image, ogType = "website", jsonLd } = Astro.props;
+const fullTitle = title.includes("daico") ? title : `${title} | daico`;
+const url = new URL(canonical ?? Astro.url.pathname, env.SITE_URL).href;
+const ogImage = new URL(image ?? "/images/og.jpg", env.SITE_URL).href;
+const blocks = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+---
+<!doctype html>
+<html lang="ro">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{fullTitle}</title>
+		{description && <meta name="description" content={description} />}
+		{noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
+		<meta name="theme-color" content="#ffffff" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" href="/favicon.ico" sizes="32x32" />
+		<meta property="og:site_name" content="daico" />
+		<meta property="og:locale" content="ro_RO" />
+		<meta property="og:type" content={ogType} />
+		<meta property="og:title" content={title} />
+		{description && <meta property="og:description" content={description} />}
+		<meta property="og:url" content={url} />
+		<meta property="og:image" content={ogImage} />
+		{blocks.map((block) => <script is:inline type="application/ld+json" set:html={JSON.stringify(block).replace(/</g, "\\u003c")} />)}
+		<slot name="head" />
+	</head>
+	<body>
+		<slot />
+	</body>
+</html>

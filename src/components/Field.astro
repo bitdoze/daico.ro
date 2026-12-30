@@ -1,0 +1,28 @@
+---
+/** Labelled input; pass `error` from an action input error. Use the default slot for <select> options. */
+import type { HTMLAttributes } from "astro/types";
+type Props = HTMLAttributes<"input"> & {
+	label: string;
+	name: string;
+	error?: string;
+	hint?: string;
+	as?: "input" | "textarea" | "select";
+	rows?: number;
+	wrapClass?: string;
+};
+const { label, name, error, hint, as = "input", rows, wrapClass, class: className, id = `f-${name}`, value, ...rest } = Astro.props;
+const describedBy = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ") || undefined;
+const attrs = { id, name, "aria-invalid": error ? "true" : undefined, "aria-describedby": describedBy, class: `input ${className ?? ""}` } as const;
+---
+<div class={wrapClass}>
+	<label class="label" for={id}>{label}{rest.required && <span aria-hidden="true"> *</span>}</label>
+	{as === "textarea" ? (
+		<textarea {...attrs} rows={rows} required={rest.required} maxlength={rest.maxlength} placeholder={rest.placeholder}>{value}</textarea>
+	) : as === "select" ? (
+		<select {...attrs} required={rest.required}><slot /></select>
+	) : (
+		<input {...rest} {...attrs} value={value} />
+	)}
+	{error && <p class="field-error" id={`${id}-error`}>{error}</p>}
+	{hint && <p class="hint" id={`${id}-hint`}>{hint}</p>}
+</div>

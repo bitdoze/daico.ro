@@ -1,0 +1,38 @@
+---
+/** One template for every MDX text page: breadcrumbs, title, table of contents when long, prose. */
+import { getEntry, render } from "astro:content";
+import Shop from "../../layouts/Shop.astro";
+import { cardEnabled, getDb } from "../../server/env";
+import { getSettings } from "../../server/services/settings";
+import { formatDate } from "../../shared/format";
+import Breadcrumbs from "../Breadcrumbs.astro";
+
+interface Props { slug: string }
+const { slug } = Astro.props;
+const entry = await getEntry("pagini", slug);
+if (!entry) throw new Error(`Missing text page: ${slug}`);
+const { Content, headings } = await render(entry);
+const shop = await getSettings(getDb());
+const { title, description, version } = entry.data;
+const sections = headings.filter((h) => h.depth === 2);
+---
+<Shop title={title} description={description}>
+	<div class="container-x py-6">
+		<Breadcrumbs items={[{ label: title }]} />
+		<article class="mx-auto mt-6 max-w-[68ch]">
+			<h1 class="h-page">{title}</h1>
+			{version && <p class="mt-2 text-sm text-muted">În vigoare din {formatDate(new Date(version))}.</p>}
+			{sections.length >= 6 && (
+				<nav aria-label="Cuprins" class="mt-6 rounded-lg bg-surface px-5 py-4">
+					<h2 class="text-sm font-bold">Cuprins</h2>
+					<ul class="mt-1 columns-1 text-sm sm:columns-2">
+						{sections.map((h) => <li><a href={`#${h.slug}`} class="inline-block py-1.5 hover:underline">{h.text}</a></li>)}
+					</ul>
+				</nav>
+			)}
+			<div class="prose-daico mt-8 [&_.table-wrap]:mb-4 [&_.table-wrap_table]:mb-0">
+				<Content shop={shop} card={cardEnabled()} />
+			</div>
+		</article>
+	</div>
+</Shop>

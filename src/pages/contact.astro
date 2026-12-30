@@ -1,0 +1,58 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Breadcrumbs from "../components/Breadcrumbs.astro";
+import Field from "../components/Field.astro";
+import Shop from "../layouts/Shop.astro";
+import { getDb, turnstileSiteKey } from "../server/env";
+import { getSettings } from "../server/services/settings";
+
+const result = Astro.getActionResult(actions.contact.send);
+if (result && !result.error) return Astro.redirect("/contact?trimis=1", 303);
+const errors = result && isInputError(result.error) ? result.error.fields : {};
+// Astro parses a clone of the body, so the typed values can be shown again after an error.
+const typed = result?.error ? await Astro.request.formData() : null;
+const value = (name: string) => typed?.get(name)?.toString() ?? "";
+
+const company = (await getSettings(getDb())).company;
+const siteKey = turnstileSiteKey();
+const sent = Astro.url.searchParams.has("trimis");
+---
+<Shop title="Contact" description="Datele firmei și formularul de contact daico.ro, pentru întrebări despre comenzi, mărimi și retururi.">
+	<div class="container-x py-6">
+		<Breadcrumbs items={[{ label: "Contact" }]} />
+		<h1 class="h-page mt-6">Contact</h1>
+		<div class="mt-8 grid gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
+			<section aria-labelledby="date-firma">
+				<h2 id="date-firma" class="h-card">{company.name}</h2>
+				<address class="mt-3 space-y-1 text-sm not-italic">
+					{company.cui && <p>CUI {company.cui}</p>}
+					{company.regCom && <p>{company.regCom}</p>}
+					{company.address && <p>{company.address}</p>}
+					{company.phone && <p>Telefon: <a class="link inline-block py-2" href={`tel:${company.phone.replace(/\s/g, "")}`}>{company.phone}</a></p>}
+					<p>Email: <a class="link inline-block py-2" href={`mailto:${company.email}`}>{company.email}</a></p>
+				</address>
+				<p class="mt-5 text-sm text-muted">
+					Vrei să returnezi o comandă? Folosește <a class="link" href="/retragere">formularul de retragere</a>. Pentru mărimi, vezi <a class="link" href="/ghid-marimi">ghidul de mărimi</a>.
+				</p>
+			</section>
+			<section aria-labelledby="scrie-ne" class="max-w-xl">
+				<h2 id="scrie-ne" class="h-section">Scrie-ne</h2>
+				{sent && <p class="alert alert-success mt-4" role="status">Mesajul a fost trimis. Îți răspundem pe email.</p>}
+				{result?.error && (
+					<p class="alert alert-error mt-4" role="alert">
+						{isInputError(result.error) ? "Verifică câmpurile marcate." : result.error.message}
+					</p>
+				)}
+				<form method="POST" action={`/contact${actions.contact.send}`} class="mt-5 space-y-4">
+					<Field label="Nume" name="name" required autocomplete="name" maxlength={100} value={value("name")} error={errors.name?.[0]} />
+					<Field label="Email" name="email" type="email" required autocomplete="email" value={value("email")} error={errors.email?.[0]} />
+					<Field label="Mesaj" name="message" as="textarea" rows={6} required maxlength={4000} value={value("message")} hint="Dacă este despre o comandă, scrie și numărul ei." error={errors.message?.[0]} />
+					{siteKey && <div class="cf-turnstile" data-sitekey={siteKey} data-language="ro"></div>}
+					<p class="text-sm text-muted">Folosim datele doar ca să îți răspundem. <a class="link" href="/confidentialitate">Politica de confidențialitate</a></p>
+					<button type="submit" class="btn btn-primary">Trimite mesajul</button>
+				</form>
+			</section>
+		</div>
+	</div>
+	{siteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+</Shop>

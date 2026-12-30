@@ -22,3 +22,8 @@ pnpm-debug.log*
 
 # jetbrains setting folder
 .idea/
+
+# local Cloudflare state and secrets
+.cloudflare/
+.dev.vars
+.taste-skill/

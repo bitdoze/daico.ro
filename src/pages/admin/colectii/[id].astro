@@ -1,0 +1,110 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { desc } from "drizzle-orm";
+import Admin from "../../../layouts/Admin.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { products as productsTable } from "../../../server/db/schema";
+import { collectionItems, firstImages, listCollections } from "../../../server/services/catalog-admin";
+import { listingPicture } from "../../../lib/pictures";
+import { imageUrl } from "../../../shared/media";
+
+const db = getDb();
+const id = Number(Astro.params.id);
+const collections = await listCollections(db);
+const collection = Number.isSafeInteger(id) ? collections.find((c) => c.id === id) : undefined;
+if (!collection) return new Response("Colecția nu există.", { status: 404 });
+
+const add = Astro.getActionResult(actions.adminCatalog.collectionProduct);
+if (add && !add.error) return Astro.redirect(`/admin/colectii/${id}?ok=${encodeURIComponent("Produsele colecției au fost actualizate.")}`);
+const removeImage = Astro.getActionResult(actions.adminCatalog.removeListingImage);
+if (removeImage && !removeImage.error) return Astro.redirect(`/admin/colectii/${id}?ok=${encodeURIComponent("Imaginea a fost ștearsă.")}`);
+const upload = Astro.getActionResult(actions.adminCatalog.uploadListingImage);
+if (upload && !upload.error) return Astro.redirect(`/admin/colectii/${id}?ok=${encodeURIComponent("Imaginea a fost încărcată.")}`);
+
+const failed = [add, removeImage, upload].find((r) => r?.error)?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică alegerile." : failed.message) : "";
+
+const items = await collectionItems(db, id);
+const allProducts = await db
+	.select({ id: productsTable.id, name: productsTable.name, status: productsTable.status })
+	.from(productsTable)
+	.orderBy(desc(productsTable.updatedAt));
+const pic = listingPicture(mediaBase(), collection.imageKey, collection.name);
+const images = await firstImages(db, items.map((i) => i.id));
+---
+<Admin title={`Colecția: ${collection.name}`} error={error}>
+	<a slot="actions" href={`/colectii/${collection.slug}`} target="_blank" class="btn btn-ghost btn-sm">Vezi pe site</a>
+	<a slot="actions" href="/admin/colectii" class="btn btn-ghost btn-sm">Toate colecțiile</a>
+
+	<div class="grid gap-6 xl:grid-cols-[1fr_380px]">
+		<section class="card" aria-labelledby="produse">
+			<h2 id="produse" class="h-card mb-4">Produse în colecție ({items.length})</h2>
+			{items.length === 0 ? (
+				<p class="text-sm text-muted">Niciun produs încă. Adaugă produse din lista de mai jos.</p>
+			) : (
+				<ul class="divide-y divide-line">
+					{items.map((item, i) => (
+						<li class="flex flex-wrap items-center gap-3 py-3">
+							<span class="w-6 text-sm text-muted tabular-nums">{i + 1}</span>
+							{images.get(item.id) ? (
+								<img src={imageUrl(mediaBase(), images.get(item.id)!.baseKey, 400)} alt="" width="36" height="45" class="photo aspect-4/5 w-9 rounded-sm" />
+							) : (
+								<span class="block h-9 w-9 rounded-sm bg-surface" />
+							)}
+							<span class="min-w-0 flex-1 text-sm font-medium">{item.name}</span>
+							<form method="POST" action={`/admin/colectii/${id}${actions.adminCatalog.collectionProduct}`}>
+								<input type="hidden" name="collectionId" value={id} />
+								<input type="hidden" name="productId" value={item.id} />
+								<button class="btn-icon size-9" name="op" value="up" aria-label="Mută mai sus" disabled={i === 0}>↑</button>
+								<button class="btn-icon size-9" name="op" value="down" aria-label="Mută mai jos" disabled={i === items.length - 1}>↓</button>
+								<button class="btn-icon size-9 text-accent" name="op" value="remove" aria-label="Scoate din colecție">×</button>
+							</form>
+						</li>
+					))}
+				</ul>
+			)}
+			<form method="POST" action={`/admin/colectii/${id}${actions.adminCatalog.collectionProduct}`} class="mt-5 flex flex-wrap items-end gap-2 border-t border-line pt-5">
+				<input type="hidden" name="collectionId" value={id} />
+				<input type="hidden" name="op" value="add" />
+				<label class="block min-w-60 flex-1 text-sm"><span class="label">Adaugă produs</span>
+					<select class="input" name="productId" required>
+						<option value="">Alege un produs</option>
+						{allProducts.filter((p) => !items.some((i) => i.id === p.id)).map((p) => (
+							<option value={p.id}>{p.name}{p.status !== "active" ? " (nu este publicat)" : ""}</option>
+						))}
+					</select>
+				</label>
+				<button type="submit" class="btn btn-secondary">Adaugă</button>
+			</form>
+		</section>
+
+		<aside class="space-y-4">
+			<div class="card space-y-3">
+				<h2 class="h-card">Imaginea colecției</h2>
+				{pic ? <img src={pic.src} alt="" width="400" height="300" class="photo aspect-4/3 w-48 rounded-sm" /> : <p class="text-sm text-muted">Fără imagine — pe site se afișează doar numele.</p>}
+				<form method="POST" action={`/admin/colectii/${id}${actions.adminCatalog.uploadListingImage}`} class="flex flex-wrap items-end gap-2">
+					<input type="hidden" name="target" value="collection" />
+					<input type="hidden" name="id" value={id} />
+					<input type="file" name="file" accept="image/jpeg,image/png,image/webp,image/avif" required class="block max-w-full text-sm file:mr-2 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-paper" />
+					<button type="submit" class="btn btn-secondary btn-sm">Încarcă</button>
+				</form>
+				{pic && (
+					<form method="POST" action={`/admin/colectii/${id}${actions.adminCatalog.removeListingImage}`}>
+						<input type="hidden" name="target" value="collection" />
+						<input type="hidden" name="id" value={id} />
+						<button type="submit" class="btn btn-danger btn-sm">Șterge imaginea</button>
+					</form>
+				)}
+			</div>
+			<div class="card text-sm">
+				<h2 class="h-card mb-2">Detalii</h2>
+				<dl class="space-y-1.5">
+					<div class="flex justify-between gap-3"><dt class="text-muted">Slug</dt><dd class="font-mono text-xs">/colectii/{collection.slug}</dd></div>
+					<div class="flex justify-between gap-3"><dt class="text-muted">Pe prima pagină</dt><dd>{collection.featured ? "Da" : "Nu"}</dd></div>
+					<div class="flex justify-between gap-3"><dt class="text-muted">Ordine</dt><dd>{collection.position}</dd></div>
+				</dl>
+				<a href={`/admin/colectii?edit=${collection.id}`} class="btn btn-secondary btn-sm mt-3 w-full">Editează numele și descrierea</a>
+			</div>
+		</aside>
+	</div>
+</Admin>

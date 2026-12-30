@@ -1,0 +1,74 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { getDb } from "../../../server/env";
+import { listCollections } from "../../../server/services/catalog-admin";
+import Admin from "../../../layouts/Admin.astro";
+
+const db = getDb();
+const list = await listCollections(db);
+const editId = Number(Astro.url.searchParams.get("edit")) || null;
+const editing = editId ? list.find((c) => c.id === editId) ?? null : null;
+
+const save = Astro.getActionResult(actions.adminCatalog.saveCollection);
+if (save && !save.error && save.data) return Astro.redirect(`/admin/colectii/${save.data.id}?ok=${encodeURIComponent("Colecția a fost salvată.")}`);
+const del = Astro.getActionResult(actions.adminCatalog.deleteCollection);
+if (del && !del.error) return Astro.redirect(`/admin/colectii?ok=${encodeURIComponent("Colecția a fost ștearsă.")}`);
+const failed = [save, del].find((r) => r?.error)?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+const val = (name: string, fallback = "") => typed?.get(name)?.toString() ?? (editing ? String((editing as unknown as Record<string, unknown>)[name] ?? "") : fallback);
+---
+<Admin title="Colecții" error={error}>
+	<a slot="actions" href="/admin/colectii" class="btn btn-ghost btn-sm">Colecție nouă</a>
+	<div class="grid gap-6 xl:grid-cols-[1fr_420px]">
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Nume</th><th>Adresă</th><th>Pe prima pagină</th><th>Ordine</th><th></th></tr></thead>
+					<tbody>
+						{list.length === 0 && <tr><td colspan="5" class="py-10 text-center text-muted">Nicio colecție încă. Creează colecții tematice, de exemplu „Ținute de birou” sau „Cadouri”.</td></tr>}
+						{list.map((c) => (
+							<tr>
+								<td><a href={`/admin/colectii/${c.id}`} class="font-semibold hover:underline">{c.name}</a></td>
+								<td class="font-mono text-xs">/colectii/{c.slug}</td>
+								<td>{c.featured ? <span class="badge badge-success">Da</span> : <span class="text-muted">Nu</span>}</td>
+								<td>{c.position}</td>
+								<td class="text-right whitespace-nowrap">
+									<a href={`/admin/colectii/${c.id}`} class="btn btn-ghost btn-sm">Produse</a>
+									<a href={`/admin/colectii?edit=${c.id}`} class="btn btn-ghost btn-sm">Editează</a>
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="space-y-4">
+			<form method="POST" action={`/admin/colectii${actions.adminCatalog.saveCollection}`} class="card space-y-4">
+				<h2 class="h-card">{editing ? `Editează: ${editing.name}` : "Colecție nouă"}</h2>
+				{editing && <input type="hidden" name="id" value={editing.id} />}
+				<label class="block text-sm"><span class="label">Nume</span><input class="input" name="name" required maxlength={80} value={val("name")} /></label>
+				<label class="block text-sm"><span class="label">Slug</span><input class="input" name="slug" maxlength={80} value={val("slug")} placeholder="se generează din nume" /></label>
+				<label class="block text-sm"><span class="label">Descriere</span><textarea class="input" name="description" rows={3} maxlength={2000}>{val("description")}</textarea></label>
+				<label class="check"><input type="checkbox" name="featured" checked={typed ? typed.get("featured") !== null : editing?.featured} /> Afișează colecția pe prima pagină</label>
+				<label class="block text-sm"><span class="label">Ordine pe prima pagină</span><input class="input" name="position" inputmode="numeric" value={val("position", "0")} /></label>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<label class="block text-sm"><span class="label">Titlu SEO</span><input class="input" name="seoTitle" maxlength={70} value={val("seoTitle")} /></label>
+					<label class="block text-sm"><span class="label">Descriere SEO</span><input class="input" name="seoDescription" maxlength={170} value={val("seoDescription")} /></label>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<button type="submit" class="btn btn-primary">{editing ? "Salvează colecția" : "Creează colecția"}</button>
+					{editing && <a href="/admin/colectii" class="btn btn-ghost">Renunță</a>}
+				</div>
+			</form>
+			{editing && (
+				<form method="POST" action={`/admin/colectii${actions.adminCatalog.deleteCollection}`} class="card">
+					<input type="hidden" name="id" value={editing.id} />
+					<p class="mb-3 text-sm text-muted">Ștergerea colecției nu șterge produsele.</p>
+					<button type="submit" class="btn btn-danger btn-sm">Șterge colecția</button>
+				</form>
+			)}
+		</div>
+	</div>
+</Admin>

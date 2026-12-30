@@ -1,0 +1,72 @@
+---
+import Base from "../../../../layouts/Base.astro";
+import { getDb } from "../../../../server/env";
+import { orderDetails } from "../../../../server/services/orders";
+import { getSettings } from "../../../../server/services/settings";
+import { formatDateTime } from "../../../../shared/format";
+
+const db = getDb();
+const id = Number(Astro.params.id);
+const details = Number.isSafeInteger(id) ? await orderDetails(db, id).catch(() => null) : null;
+if (!details) return new Response("Comanda nu există.", { status: 404 });
+const { order, items } = details;
+const shop = await getSettings(db);
+---
+<Base title={`Listă de ambalare — comanda ${order.number}`} noindex>
+	<div class="mx-auto max-w-2xl px-6 py-8 text-[0.9375rem]">
+		<div class="flex items-start justify-between border-b border-ink pb-4">
+			<div>
+				<p class="wordmark text-2xl">daico</p>
+				<p class="mt-1 text-xs text-muted">{shop.company.name}</p>
+			</div>
+			<div class="text-right">
+				<p class="display text-xl">Listă de ambalare</p>
+				<p class="text-sm">Comanda #{order.number} · {formatDateTime(order.createdAt)}</p>
+			</div>
+		</div>
+
+		<div class="mt-6 grid grid-cols-2 gap-6 text-sm">
+			<div>
+				<p class="text-xs font-bold text-muted uppercase">Livrare</p>
+				<p class="mt-1 font-semibold">{order.shipping.name}</p>
+				<p>{order.shipping.phone}</p>
+				<p>{order.shipping.street}</p>
+				<p>{order.shipping.city}, {order.shipping.county}{order.shipping.postalCode && `, ${order.shipping.postalCode}`}</p>
+			</div>
+			<div>
+				<p class="text-xs font-bold text-muted uppercase">Colet</p>
+				<p class="mt-1">{order.paymentMethod === "ramburs" && order.paymentStatus === "neplatita" ? <strong>RAMBURS {(order.total / 100).toFixed(2).replace(".", ",")} lei</strong> : "Plătită — fără încasare"}</p>
+				<p>Curier: {order.courier || "—"} · AWB: <strong class="font-mono">{order.awb || "—"}</strong></p>
+				{order.customerNote && <p class="mt-1">Notă client: {order.customerNote}</p>}
+			</div>
+		</div>
+
+		<table class="mt-6 w-full border-collapse text-sm">
+			<thead>
+				<tr class="border-b border-ink text-left">
+					<th class="py-2 pr-2">Bifat</th>
+					<th class="py-2 pr-2">Produs</th>
+					<th class="py-2 pr-2">SKU</th>
+					<th class="py-2 text-right">Cant.</th>
+				</tr>
+			</thead>
+			<tbody>
+				{items.map((item) => (
+					<tr class="border-b border-line">
+						<td class="py-2.5 pr-2"><span class="inline-block size-5 border-2 border-ink align-middle" /></td>
+						<td class="py-2.5 pr-2">
+							<span class="font-semibold">{item.name}</span>
+							<span class="block text-xs text-muted">{[item.brand, item.color, item.size && `mărimea ${item.size}`].filter(Boolean).join(", ")}</span>
+						</td>
+						<td class="py-2.5 pr-2 font-mono text-xs">{item.sku}</td>
+						<td class="py-2.5 text-right text-lg font-bold tabular-nums">{item.qty}</td>
+					</tr>
+				))}
+			</tbody>
+		</table>
+		<p class="mt-6 text-xs text-muted">
+			Verifică la împachetare: produsul, culoarea și mărimea corespund fiecărei poziții. Adaugă factura dacă există.
+		</p>
+	</div>
+	<script>window.addEventListener("load", () => window.print());</script>
+</Base>

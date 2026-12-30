@@ -1,0 +1,63 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getDb } from "../../../server/env";
+import { customerDetail } from "../../../server/services/admin-ops";
+import { formatDateTime, formatLei } from "../../../shared/format";
+import { ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL, RETURN_KIND_LABEL, RETURN_STATUS_LABEL } from "../../../shared/labels";
+
+const db = getDb();
+const key = Astro.params.key ?? "";
+const detail = /^[uo]-[A-Za-z0-9_-]{1,64}$/.test(key) ? await customerDetail(db, key) : null;
+if (!detail) return new Response("Clientul nu există.", { status: 404 });
+const spent = detail.orders.filter((o) => !["anulata", "refuzata", "asteapta_plata"].includes(o.status) && !o.parentOrderId).reduce((s, o) => s + o.total, 0);
+const refused = detail.orders.filter((o) => o.status === "refuzata").length;
+---
+<Admin title={detail.account?.name || detail.email}>
+	<a slot="actions" href="/admin/clienti" class="btn btn-ghost btn-sm">Toți clienții</a>
+	<dl class="mb-6 grid gap-3 rounded-lg border border-line bg-paper p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+		<div><dt class="text-muted">Nume</dt><dd class="mt-0.5 font-semibold">{detail.account?.name ?? "—"}</dd></div>
+		<div><dt class="text-muted">Email</dt><dd class="mt-0.5 break-all">{detail.email}{detail.account?.emailVerified && <span class="badge badge-success ml-1">verificat</span>}</dd></div>
+		<div><dt class="text-muted">Telefon</dt><dd class="mt-0.5">{detail.account?.phone ?? "—"}</dd></div>
+		<div><dt class="text-muted">Cont</dt><dd class="mt-0.5">{detail.account ? `Creat ${formatDateTime(detail.account.createdAt)}${detail.account.banned ? " · blocat" : ""}` : "Fără cont (vizitator)"}</dd></div>
+		<div><dt class="text-muted">Comenzi</dt><dd class="mt-0.5">{detail.orders.length} · total {formatLei(spent)}</dd></div>
+		<div><dt class="text-muted">Refuzate la livrare</dt><dd class:list={["mt-0.5", refused > 0 && "font-semibold text-accent"]}>{refused}</dd></div>
+		<div><dt class="text-muted">Retururi</dt><dd class="mt-0.5">{detail.returns.length}</dd></div>
+		<div><dt class="text-muted">Emailuri eșuate</dt><dd class:list={["mt-0.5", detail.failedEmails > 0 && "font-semibold text-accent"]}>{detail.failedEmails}</dd></div>
+	</dl>
+
+	<section class="card mb-6" aria-labelledby="comenzi">
+		<h2 id="comenzi" class="h-card mb-3">Comenzi</h2>
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>Comandă</th><th>Data</th><th>Stare</th><th>Plată</th><th>AWB</th><th class="text-right">Total</th></tr></thead>
+				<tbody>
+					{detail.orders.length === 0 && <tr><td colspan="6" class="py-8 text-center text-muted">Nicio comandă.</td></tr>}
+					{detail.orders.map((o) => (
+						<tr>
+							<td><a class="link font-semibold" href={`/admin/comenzi/${o.id}`}>#{o.number}</a>{o.parentOrderId && <span class="badge ml-1">schimb</span>}</td>
+							<td class="whitespace-nowrap">{formatDateTime(o.createdAt)}</td>
+							<td><span class="badge">{ORDER_STATUS_LABEL[o.status]}</span></td>
+							<td><span class="badge">{PAYMENT_METHOD_LABEL[o.paymentMethod].split(" ")[0]} · {PAYMENT_STATUS_LABEL[o.paymentStatus]}</span></td>
+							<td class="font-mono text-xs">{o.awb ?? "—"}</td>
+							<td class="text-right font-semibold whitespace-nowrap">{formatLei(o.total)}</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</section>
+
+	{detail.returns.length > 0 && (
+		<section class="card" aria-labelledby="retururi">
+			<h2 id="retururi" class="h-card mb-3">Retururi</h2>
+			<ul class="space-y-2 text-sm">
+				{detail.returns.map((w) => (
+					<li>
+						<a class="link" href={`/admin/retururi/${w.id}`}>#{w.id} · {RETURN_KIND_LABEL[w.kind]} · {RETURN_STATUS_LABEL[w.status]}</a>
+						<span class="text-muted"> — comanda #{w.number}, {formatDateTime(w.createdAt)}</span>
+					</li>
+				))}
+			</ul>
+		</section>
+	)}
+</Admin>

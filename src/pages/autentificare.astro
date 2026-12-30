@@ -1,0 +1,29 @@
+---
+import AuthShell from "../components/account/AuthShell.astro";
+import SignIn from "../islands/auth/SignIn";
+import { adminProblem } from "../server/auth/guards";
+import { turnstileSiteKey } from "../server/env";
+import { safeNext } from "../shared/next";
+
+const query = Astro.url.searchParams;
+const next = safeNext(query.get("next"));
+// An admin with an old session signs in again; everyone else signed in moves on.
+if (Astro.locals.user && !(next.startsWith("/admin") && adminProblem(Astro.locals) === "stale")) {
+	return Astro.redirect(next);
+}
+const notice = query.has("error")
+	? { kind: "alert-warning", text: "Linkul a expirat sau a fost deja folosit. Autentifică-te; dacă adresa nu e confirmată, îți trimitem alt link." }
+	: query.has("verificat")
+		? { kind: "alert-success", text: "Adresa de email este confirmată. Autentifică-te ca să continui." }
+		: query.has("resetata")
+			? { kind: "alert-success", text: "Parola a fost schimbată. Autentifică-te cu parola nouă." }
+			: null;
+---
+<AuthShell title="Autentificare" description="Intră în contul tău daico.">
+	{notice && <p class:list={["alert", notice.kind]} role="status">{notice.text}</p>}
+	<SignIn client:load next={next} siteKey={turnstileSiteKey()} />
+	<p class="border-t border-line pt-5 text-sm">
+		Nu ai cont? <a class="link font-semibold" href={`/inregistrare?next=${encodeURIComponent(next)}`}>Creează unul</a>.
+		Poți comanda și fără cont.
+	</p>
+</AuthShell>

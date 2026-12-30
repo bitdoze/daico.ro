@@ -1,0 +1,11 @@
+---
+import { formatLei } from "../shared/format";
+interface Props { price: number; compareAt?: number | null; from?: boolean; class?: string }
+const { price, compareAt = null, from = false, class: className } = Astro.props;
+---
+<span class:list={["inline-flex flex-wrap items-baseline gap-x-2", className]}>
+	<span class:list={["price", compareAt !== null && "price-sale"]}>{from && "de la "}{formatLei(price)}</span>
+	{compareAt !== null && (
+		<span class="price-old"><span class="sr-only">Cel mai mic preț din ultimele 30 de zile: </span>{formatLei(compareAt)}</span>
+	)}
+</span>

@@ -1,0 +1,201 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { env } from "cloudflare:workers";
+import GuaranteeNotice from "../../../components/GuaranteeNotice.astro";
+import Icon from "../../../components/Icon.astro";
+import Shop from "../../../layouts/Shop.astro";
+import { cardEnabled, getDb, mediaBase } from "../../../server/env";
+import { orderByToken, orderInvoice } from "../../../server/services/checkout";
+import { orderDetails } from "../../../server/services/orders";
+import { getSettings } from "../../../server/services/settings";
+import { formatDate, formatDateTime, formatLei } from "../../../shared/format";
+import { ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "../../../shared/labels";
+
+const db = getDb();
+const token = Astro.params.token!;
+const found = await orderByToken(db, token);
+if (!found) return new Response("Comanda nu a fost găsită.", { status: 404 });
+const valid = found.valid;
+if (!valid) Astro.response.status = 410;
+const order = valid ? found.order : null;
+
+if (order && Astro.url.searchParams.has("factura")) {
+	// Invoice download for this order only.
+	const invoiceId = Number(Astro.url.searchParams.get("factura"));
+	const invoice = Number.isSafeInteger(invoiceId) && invoiceId > 0 ? await orderInvoice(db, order.id, invoiceId) : undefined;
+	if (!invoice) return new Response("Documentul nu a fost găsit.", { status: 404 });
+	const object = await env.PRIVATE.get(invoice.pdfKey);
+	if (!object) return new Response("Documentul nu a fost găsit.", { status: 404 });
+	return new Response(object.body, {
+		headers: {
+			"Content-Type": "application/pdf",
+			"Content-Disposition": `inline; filename="factura-${invoice.series}-${invoice.number}.pdf"`.replace(/[^\w.\-"]/g, "_"),
+			"Cache-Control": "private, no-store",
+		},
+	});
+}
+
+const pay = order ? Astro.getActionResult(actions.checkout.pay) : null;
+if (pay && !pay.error && pay.data?.url) return Astro.redirect(pay.data.url, 303);
+const payError = pay?.error ? (isInputError(pay.error) ? "Plata nu a putut fi pornită." : pay.error.message) : "";
+
+const [details, shop] = order ? await Promise.all([orderDetails(db, order.id), getSettings(db)]) : [null, null];
+const items = details?.items ?? [];
+const invoices = details?.invoices ?? [];
+const withdrawals = details?.withdrawals ?? [];
+const params = Astro.url.searchParams;
+const isNew = params.get("nou") === "1";
+const awaitingCard = order?.status === "asteapta_plata" && order.paymentMethod === "card";
+const awaitingTransfer = order?.status === "asteapta_plata" && order.paymentMethod === "transfer";
+const canWithdraw =
+	order !== null &&
+	["asteapta_plata", "noua", "in_pregatire", "expediata", "livrata"].includes(order.status) &&
+	!withdrawals.some((w) => w.kind === "retragere" && w.status !== "anulata" && w.status !== "respinsa");
+const statusTone = order
+	? { livrata: "badge-success", anulata: "badge-danger", refuzata: "badge-danger", returnata: "badge-warning", asteapta_plata: "badge-warning", expediata: "badge-ink", in_pregatire: "badge-ink", noua: "badge-ink" }[order.status]
+	: "";
+---
+{order && shop ? (
+	<Shop title={`Comanda ${order.number}`} noindex minimal>
+		<div class="container-x max-w-4xl py-8 md:py-12">
+			{isNew && order.status !== "asteapta_plata" && (
+				<div class="alert alert-success mb-6" role="status">
+					<strong>Mulțumim! Comanda ta a fost primită.</strong> Am trimis confirmarea pe {order.email}.
+				</div>
+			)}
+
+			<div class="flex flex-wrap items-end justify-between gap-4">
+				<div>
+					<p class="text-sm text-muted">{formatDateTime(order.createdAt)}</p>
+					<h1 class="h-page mt-1">Comanda {order.number}</h1>
+				</div>
+				<span class={`badge ${statusTone}`}>{ORDER_STATUS_LABEL[order.status]}</span>
+			</div>
+
+			{awaitingCard && (
+				<div class="alert alert-warning mt-6">
+					<p class="font-semibold">Comanda așteaptă plata cu cardul.</p>
+					<p class="mt-1">Rezervăm produsele până la {formatDateTime(order.reservationExpiresAt ?? Date.now())}. După plata reușită primești confirmarea pe email.</p>
+					{params.get("plata") === "ok" && <p class="mt-2">Plata se confirmă; reîncarcă pagina în câteva secunde.</p>}
+					{params.get("plata") === "anulata" && <p class="mt-2">Plata nu a fost finalizată. Poți încerca din nou.</p>}
+					{cardEnabled() ? (
+						<form method="POST" action={`/comanda/confirmare/${token}${actions.checkout.pay}`} class="mt-4">
+							<input type="hidden" name="token" value={token} />
+							<button type="submit" class="btn btn-primary">Plătește cu cardul</button>
+						</form>
+					) : (
+						<p class="mt-2">Plata cu cardul este momentan indisponibilă. Scrie-ne prin <a class="link" href="/contact">contact</a>.</p>
+					)}
+					{payError && <p class="field-error mt-2" role="alert">{payError}</p>}
+				</div>
+			)}
+
+			{awaitingTransfer && (
+				<div class="alert alert-warning mt-6">
+					<p class="font-semibold">Comanda așteaptă transferul bancar.</p>
+					<dl class="mt-3 grid gap-1 text-sm sm:grid-cols-[140px_1fr]">
+						<dt class="text-muted">Sumă</dt><dd class="font-semibold">{formatLei(order.total)}</dd>
+						<dt class="text-muted">Beneficiar</dt><dd>{shop.company.name}</dd>
+						<dt class="text-muted">IBAN</dt><dd class="font-semibold break-all">{shop.company.iban || "—"}</dd>
+						<dt class="text-muted">Bancă</dt><dd>{shop.company.bank || "—"}</dd>
+						<dt class="text-muted">Detalii plată</dt><dd>Comanda {order.number}</dd>
+					</dl>
+					<p class="mt-3">Produsele sunt rezervate până la {formatDateTime(order.reservationExpiresAt ?? Date.now())}. Trimite dovada plății prin <a class="link" href="/contact">pagina de contact</a> dacă întârzii.</p>
+				</div>
+			)}
+
+			{order.awb && (
+				<div class="alert mt-6 flex items-start gap-3">
+					<Icon name="truck" class="mt-0.5 text-muted" />
+					<p>
+						Colet expediat cu <strong>{order.courier}</strong>, AWB <strong class="break-all">{order.awb}</strong>
+						{order.shippedAt && <> pe {formatDateTime(order.shippedAt)}</>}.
+						{order.paymentMethod === "ramburs" && order.paymentStatus === "neplatita" && <> De plată la livrare: <strong>{formatLei(order.total)}</strong>.</>}
+					</p>
+				</div>
+			)}
+
+			<section aria-labelledby="produse" class="mt-8">
+				<h2 id="produse" class="h-card mb-3">Produse</h2>
+				<ul class="divide-y divide-line border-y border-line">
+					{items.map((item) => (
+						<li class="flex gap-4 py-4">
+							<div class="photo aspect-4/5 w-16 shrink-0 rounded-sm">
+								{item.imageKey && <img src={`${mediaBase().replace(/\/$/, "")}/${item.imageKey}-400.webp`} alt="" width="64" height="80" loading="lazy" />}
+							</div>
+							<div class="min-w-0 flex-1">
+								<p class="font-medium">{item.name}</p>
+								<p class="text-sm text-muted">{[item.brand, item.color, item.size && `mărimea ${item.size}`, `cantitate ${item.qty}`].filter(Boolean).join(", ")}</p>
+							</div>
+							<span class="price text-sm">{formatLei(item.unitPrice * item.qty)}</span>
+						</li>
+					))}
+				</ul>
+				<dl class="mt-4 ml-auto max-w-xs space-y-1.5 text-sm tabular-nums">
+					<div class="flex justify-between"><dt>Produse</dt><dd>{formatLei(order.itemsTotal)}</dd></div>
+					{order.discountTotal > 0 && <div class="flex justify-between text-accent"><dt>Reducere{order.discountCode ? ` (${order.discountCode})` : ""}</dt><dd>-{formatLei(order.discountTotal)}</dd></div>}
+					<div class="flex justify-between"><dt>Livrare</dt><dd>{order.shippingTotal ? formatLei(order.shippingTotal) : "gratuită"}</dd></div>
+					<div class="flex justify-between border-t border-line-strong pt-2 text-base font-bold"><dt>Total</dt><dd>{formatLei(order.total)}</dd></div>
+					{order.vatTotal > 0 && <div class="text-right text-xs text-muted">din care TVA {formatLei(order.vatTotal)}</div>}
+					<div class="flex justify-between pt-2 text-muted"><dt>Plată</dt><dd>{PAYMENT_METHOD_LABEL[order.paymentMethod]} · {PAYMENT_STATUS_LABEL[order.paymentStatus]}</dd></div>
+				</dl>
+			</section>
+
+			<div class="mt-8 grid gap-6 sm:grid-cols-2">
+				<section aria-labelledby="livrare">
+					<h2 id="livrare" class="h-card mb-2">Livrare</h2>
+					<address class="text-sm not-italic">
+						{order.shipping.name}<br />
+						{order.shipping.street}<br />
+						{order.shipping.city}, {order.shipping.county}{order.shipping.postalCode && `, ${order.shipping.postalCode}`}<br />
+						{order.shipping.phone}
+					</address>
+					<p class="mt-2 text-sm text-muted">Termen estimat: {shop.shipping.estimate}.</p>
+				</section>
+				<section aria-labelledby="factura">
+					<h2 id="factura" class="h-card mb-2">Documente</h2>
+					{invoices.length > 0 ? (
+						<ul class="space-y-1.5 text-sm">
+							{invoices.map((inv) => (
+								<li>
+									<a class="link inline-block py-1" href={`/comanda/confirmare/${token}?factura=${inv.id}`}>
+										{inv.kind === "storno" ? "Storno" : "Factura"} {inv.series} {inv.number} · {formatLei(inv.amount)} · {formatDate(inv.issuedAt)}
+									</a>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p class="text-sm text-muted">Factura se emite după confirmarea comenzii și apare aici.</p>
+					)}
+					{canWithdraw && (
+						<p class="mt-3 text-sm"><a class="link" href={`/retragere?comanda=${order.number}`}>Vreau să mă retrag din contract</a> (14 zile de la primire).</p>
+					)}
+				</section>
+			</div>
+
+			<div class="mt-8">
+				<GuaranteeNotice />
+			</div>
+
+			<p class="mt-8 text-[0.8125rem] text-muted">
+				Păstrează acest link privat: cine îl are poate vedea comanda. Pentru orice întrebare, scrie-ne prin <a class="link" href="/contact">pagina de contact</a> cu numărul {order.number}.
+			</p>
+			<div class="mt-6 flex flex-wrap gap-2">
+				<a href="/" class="btn btn-primary">Continuă cumpărăturile</a>
+				{Astro.locals.user && <a href={`/cont/comenzi/${order.number}`} class="btn btn-secondary">Vezi în cont</a>}
+			</div>
+		</div>
+	</Shop>
+) : (
+	<Shop title="Link expirat" noindex minimal>
+		<div class="container-x max-w-2xl py-16 text-center">
+			<h1 class="h-page">Acest link nu mai este valabil</h1>
+			<p class="mt-3 text-muted">
+				Linkul privat al comenzii a expirat sau a fost dezactivat. Dacă ai plasat comanda ca vizitator, scrie-ne prin
+				<a class="link" href="/contact">pagina de contact</a> cu numărul comenzii și adresa de email folosită.
+				Dacă ai cont, comanda este în <a class="link" href="/cont/comenzi">contul tău</a>.
+			</p>
+			<a href="/" class="btn btn-primary mt-6">Înapoi în magazin</a>
+		</div>
+	</Shop>
+)}

@@ -1,0 +1,35 @@
+---
+import { getDb } from "../server/env";
+import { cartCount } from "../server/services/cart";
+import { categoryTree } from "../server/services/catalog";
+import { getSettings } from "../server/services/settings";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Base from "./Base.astro";
+import type { SeoProps } from "./seo";
+
+type Props = SeoProps & {
+	/** Checkout hides the menu so nothing distracts from ordering. */
+	minimal?: boolean;
+};
+
+const { minimal = false, ...seo } = Astro.props;
+const db = getDb();
+const [shop, categories, count] = await Promise.all([getSettings(db), categoryTree(db), cartCount(db, Astro.locals.cartId)]);
+---
+<Base {...seo}>
+	<slot name="head" slot="head" />
+	<a href="#continut" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-sm focus:bg-ink focus:px-4 focus:py-2 focus:text-paper">
+		Sari la conținut
+	</a>
+	<Header categories={categories} shop={shop} cartCount={count} minimal={minimal} />
+	{shop.checkout.paused && (
+		<p class="bg-warning-soft px-4 py-2 text-center text-sm font-semibold text-warning" role="status">
+			{shop.checkout.pauseMessage || "Comenzile sunt suspendate temporar."}
+		</p>
+	)}
+	<main id="continut" class="min-h-[60vh]">
+		<slot />
+	</main>
+	<Footer shop={shop} categories={categories} minimal={minimal} />
+</Base>

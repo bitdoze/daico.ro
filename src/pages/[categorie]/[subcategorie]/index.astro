@@ -1,0 +1,53 @@
+---
+import ListingView from "../../../components/ListingView.astro";
+import Shop from "../../../layouts/Shop.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { categoryTree } from "../../../server/services/catalog";
+import { listProducts, listingFacets, parseListing } from "../../../server/services/listing";
+import { movedTo } from "../../../server/services/storefront";
+
+const db = getDb();
+const { categorie: slug, subcategorie: subSlug } = Astro.params;
+const path = `/${slug}/${subSlug}`;
+const root = (await categoryTree(db)).find((c) => c.slug === slug);
+const category = root?.children.find((c) => c.slug === subSlug);
+
+if (!root || !category) {
+	const moved = await movedTo(db, path);
+	if (moved?.toPath) return Astro.redirect(moved.toPath, 301);
+	if (moved) return new Response("Pagina nu mai există.", { status: 410 });
+	return new Response("Pagina nu a fost găsită.", { status: 404 });
+}
+
+const search = Astro.url.searchParams;
+const params = parseListing(search, "recomandate");
+if (params.cleanQuery !== null) return Astro.redirect(params.cleanQuery ? `${path}?${params.cleanQuery}` : path, 301);
+if (params.page === null) return new Response("Pagina nu a fost găsită.", { status: 404 });
+
+const scope = { categoryIds: [category.id] };
+const noindex = params.filtered || params.page > 1;
+const [listing, facets] = await Promise.all([
+	listProducts(db, mediaBase(), scope, { filters: params.filters, sort: params.sort, page: params.page }),
+	listingFacets(db, scope, params.filters),
+]);
+if (params.page > 1 && listing.cards.length === 0) {
+	return new Response("Pagina nu a fost găsită.", { status: 404 });
+}
+
+const title = category.seoTitle || `${category.name} — ${root.name}`;
+const description = category.seoDescription || category.description || undefined;
+---
+<Shop title={title} description={description} noindex={noindex || listing.total === 0}>
+	<ListingView
+		title={category.name}
+		description={category.description}
+		breadcrumbs={[{ label: root.name, href: `/${root.slug}` }, { label: category.name }]}
+		path={path}
+		search={search}
+		params={params}
+		defaultSort="recomandate"
+		facets={facets}
+		cards={listing.cards}
+		total={listing.total}
+	/>
+</Shop>

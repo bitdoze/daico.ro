@@ -1,0 +1,124 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Field from "../../components/Field.astro";
+import ChangePassword from "../../islands/auth/ChangePassword";
+import TwoFactor from "../../islands/auth/TwoFactor";
+import Account from "../../layouts/Account.astro";
+import { getDb } from "../../server/env";
+import { listSessions } from "../../server/services/account";
+import { formatDateTime } from "../../shared/format";
+
+const profile = Astro.getActionResult(actions.account.updateProfile);
+const revoke = Astro.getActionResult(actions.account.revokeSession);
+const revokeOthers = Astro.getActionResult(actions.account.revokeOtherSessions);
+const remove = Astro.getActionResult(actions.account.deleteAccount);
+if (remove && !remove.error) return Astro.redirect("/");
+if (profile && !profile.error) return Astro.redirect(`/cont/setari?ok=${encodeURIComponent("Datele au fost salvate.")}`);
+if ((revoke && !revoke.error) || (revokeOthers && !revokeOthers.error)) {
+	return Astro.redirect(`/cont/setari?ok=${encodeURIComponent("Dispozitivele au fost deconectate.")}`);
+}
+const errors = isInputError(profile?.error) ? profile.error.fields : {};
+
+const user = Astro.locals.user!;
+const current = Astro.locals.session!.id;
+const sessions = await listSessions(getDb(), user.id);
+
+/** "Firefox pe Windows"; enough to recognise a device. */
+function device(userAgent: string | null): string {
+	const ua = userAgent ?? "";
+	const browser = [["Edg", "Edge"], ["OPR", "Opera"], ["Firefox", "Firefox"], ["Chrome", "Chrome"], ["Safari", "Safari"]].find(([key]) => ua.includes(key))?.[1];
+	const system = [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Windows", "Windows"], ["Mac OS", "macOS"], ["Linux", "Linux"]].find(([key]) => ua.includes(key))?.[1];
+	return [browser ?? "Browser necunoscut", system].filter(Boolean).join(" pe ");
+}
+---
+<Account title="Setări">
+	{Astro.url.searchParams.get("2fa") === "obligatoriu" && !user.twoFactorEnabled && (
+		<p class="alert alert-warning mb-8" role="alert">
+			Conturile de administrator trebuie protejate cu autentificare în doi pași. Activează-o în
+			<a class="link" href="#doi-pasi">secțiunea de mai jos</a> ca să poți intra în admin.
+		</p>
+	)}
+	<div class="divide-y divide-line [&>section]:py-8 [&>section:first-child]:pt-0">
+		<section aria-labelledby="date">
+			<h2 id="date" class="h-section mb-4">Date personale</h2>
+			<form method="POST" action={actions.account.updateProfile} class="max-w-sm space-y-4">
+				<Field label="Nume și prenume" name="name" autocomplete="name" required maxlength={100} value={user.name} error={errors.name?.[0]} />
+				<Field label="Telefon (opțional)" name="phone" type="tel" autocomplete="tel" maxlength={18} pattern="\+?[0-9][0-9 .\-]{8,17}" value={user.phone ?? ""} error={errors.phone?.[0]} />
+				<p class="text-sm text-muted">Email: {user.email}</p>
+				<button class="btn btn-secondary">Salvează</button>
+			</form>
+		</section>
+
+		<section aria-labelledby="parola">
+			<h2 id="parola" class="h-section mb-4">Parolă</h2>
+			<ChangePassword client:visible />
+		</section>
+
+		<section aria-labelledby="doi-pasi" class="scroll-mt-24">
+			<h2 id="doi-pasi" class="h-section mb-2">Autentificare în doi pași</h2>
+			<p class="mb-4 max-w-prose text-muted">
+				{user.twoFactorEnabled
+					? "Este activă: la autentificare îți cerem, pe lângă parolă, un cod din aplicație."
+					: "Pe lângă parolă, la autentificare vei scrie un cod din aplicația de pe telefon."}
+			</p>
+			<TwoFactor client:load enabled={Boolean(user.twoFactorEnabled)} />
+		</section>
+
+		<section aria-labelledby="sesiuni">
+			<h2 id="sesiuni" class="h-section mb-4">Dispozitive conectate</h2>
+			<ul class="divide-y divide-line border-y border-line">
+				{sessions.map((s) => (
+					<li class="flex flex-wrap items-center justify-between gap-3 py-3">
+						<div class="text-sm">
+							<p class="font-semibold">{device(s.userAgent)} {s.id === current && <span class="badge badge-success">Acest dispozitiv</span>}</p>
+							<p class="text-muted">Ultima activitate: {formatDateTime(s.updatedAt)}{s.ipAddress && `, IP ${s.ipAddress}`}</p>
+						</div>
+						{s.id !== current && (
+							<form method="POST" action={actions.account.revokeSession}>
+								<input type="hidden" name="id" value={s.id} />
+								<button class="btn btn-ghost" aria-label={`Deconectează ${device(s.userAgent)}`}>Deconectează</button>
+							</form>
+						)}
+					</li>
+				))}
+			</ul>
+			{sessions.length > 1 && (
+				<form method="POST" action={actions.account.revokeOtherSessions} class="mt-4">
+					<button class="btn btn-secondary">Deconectează celelalte dispozitive</button>
+				</form>
+			)}
+		</section>
+
+		<section aria-labelledby="datele-mele">
+			<h2 id="datele-mele" class="h-section mb-2">Datele mele</h2>
+			<p class="mb-4 text-muted">Profilul, adresele, comenzile și favoritele tale, într-un fișier JSON.</p>
+			<a class="btn btn-secondary" href="/cont/export" download>Descarcă datele</a>
+		</section>
+
+		<section aria-labelledby="stergere">
+			<h2 id="stergere" class="h-section mb-2">Ștergere cont</h2>
+			{user.role === "admin" ? (
+				<p class="text-muted">Un cont de administrator nu poate fi șters de aici.</p>
+			) : (
+				<>
+					<p class="mb-4 max-w-prose text-muted">
+						Ștergem profilul, adresele și favoritele. Comenzile și facturile se păstrează cât cere legislația contabilă.
+					</p>
+					{remove?.error && (
+						<p class="alert alert-error mb-4 max-w-sm" role="alert">
+							{isInputError(remove.error) ? remove.error.fields.password?.[0] : remove.error.message}
+						</p>
+					)}
+					<details open={Boolean(remove?.error)}>
+						<summary class="btn btn-danger list-none">Șterge contul</summary>
+						<form method="POST" action={actions.account.deleteAccount} class="mt-4 max-w-sm space-y-4">
+							<Field label="Parola contului" name="password" type="password" autocomplete="current-password" required />
+							<p class="text-sm">Ștergerea este definitivă.</p>
+							<button class="btn btn-danger">Șterge definitiv contul</button>
+						</form>
+					</details>
+				</>
+			)}
+		</section>
+	</div>
+</Account>

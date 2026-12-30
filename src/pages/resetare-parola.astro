@@ -1,0 +1,16 @@
+---
+import AuthShell from "../components/account/AuthShell.astro";
+import ResetPassword from "../islands/auth/ResetPassword";
+
+const token = Astro.url.searchParams.get("token");
+---
+<AuthShell title="Parolă nouă" description="Alege o parolă nouă pentru contul daico.">
+	{token ? (
+		<ResetPassword client:load token={token} />
+	) : (
+		<>
+			<p class="alert alert-error" role="alert">Linkul de resetare a expirat sau a fost deja folosit.</p>
+			<a class="btn btn-primary w-full" href="/parola-uitata">Cere un link nou</a>
+		</>
+	)}
+</AuthShell>

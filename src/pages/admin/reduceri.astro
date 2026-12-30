@@ -1,0 +1,73 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { listDiscounts } from "../../server/services/catalog-admin";
+import { formatLei } from "../../shared/format";
+
+const db = getDb();
+const list = await listDiscounts(db);
+const editId = Number(Astro.url.searchParams.get("edit")) || null;
+const editing = editId ? list.find((d) => d.id === editId) ?? null : null;
+
+const save = Astro.getActionResult(actions.adminCatalog.saveDiscount);
+if (save && !save.error) return Astro.redirect(`/admin/reduceri?ok=${encodeURIComponent("Codul de reducere a fost salvat.")}`);
+const failed = save?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+const val = (name: string, fallback = "") => typed?.get(name)?.toString() ?? (editing ? String((editing as unknown as Record<string, unknown>)[name] ?? "") : fallback);
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
+const valueLabel = (d: typeof list[number]) => (d.type === "percent" ? `${d.value}%` : formatLei(d.value));
+---
+<Admin title="Coduri de reducere" error={error}>
+	<a slot="actions" href="/admin/reduceri" class="btn btn-ghost btn-sm">Cod nou</a>
+	<div class="grid gap-6 xl:grid-cols-[1fr_420px]">
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Cod</th><th>Reducere</th><th>Minim comandă</th><th>Valabilitate</th><th class="text-right">Folosiri</th><th>Activ</th><th></th></tr></thead>
+					<tbody>
+						{list.length === 0 && <tr><td colspan="7" class="py-10 text-center text-muted">Niciun cod de reducere. Clienții îl pot introduce la finalizarea comenzii.</td></tr>}
+						{list.map((d) => (
+							<tr>
+								<td class="font-mono font-semibold">{d.code}</td>
+								<td>{valueLabel(d)}</td>
+								<td>{d.minSubtotal ? formatLei(d.minSubtotal) : "—"}</td>
+								<td class="whitespace-nowrap text-xs">{d.startsAt || d.endsAt ? `${d.startsAt ? day(d.startsAt) : "…"} – ${d.endsAt ? day(d.endsAt) : "…"}` : "Fără limită"}</td>
+								<td class="text-right">{d.usedCount}{d.maxUses ? ` / ${d.maxUses}` : ""}</td>
+								<td>{d.active ? <span class="badge badge-success">Da</span> : <span class="badge">Nu</span>}</td>
+								<td class="text-right"><a href={`/admin/reduceri?edit=${d.id}`} class="btn btn-ghost btn-sm">Editează</a></td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+		<form method="POST" action={`/admin/reduceri${actions.adminCatalog.saveDiscount}`} class="card h-fit space-y-4">
+			<h2 class="h-card">{editing ? `Editează: ${editing.code}` : "Cod nou"}</h2>
+			{editing && <input type="hidden" name="id" value={editing.id} />}
+			<label class="block text-sm"><span class="label">Cod</span><input class="input uppercase" name="code" required maxlength={30} value={val("code")} placeholder="de exemplu IARNA10" /></label>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="block text-sm"><span class="label">Tip</span>
+					<select class="input" name="type">
+						<option value="percent" selected={val("type", "percent") === "percent"}>Procent (%)</option>
+						<option value="amount" selected={val("type") === "amount"}>Sumă fixă (lei)</option>
+					</select>
+				</label>
+				<label class="block text-sm"><span class="label">Valoare</span><input class="input" name="value" required value={editing && !typed ? valueLabel(editing) : val("value")} /></label>
+			</div>
+			<label class="block text-sm"><span class="label">Minim produse în coș (lei, opțional)</span><input class="input" name="minSubtotal" inputmode="decimal" value={editing?.minSubtotal ? (editing.minSubtotal / 100).toFixed(2).replace(".", ",") : val("minSubtotal")} /></label>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="block text-sm"><span class="label">Valabil de la</span><input class="input" type="date" name="startsOn" value={val("startsOn", editing ? day(editing.startsAt) : "")} /></label>
+				<label class="block text-sm"><span class="label">Valabil până la (inclusiv)</span><input class="input" type="date" name="endsOn" value={val("endsOn", editing && editing.endsAt ? day(new Date(editing.endsAt.getTime() - 86_400_000)) : "")} /></label>
+			</div>
+			<label class="block text-sm"><span class="label">Număr maxim de folosiri (opțional)</span><input class="input" name="maxUses" inputmode="numeric" value={editing?.maxUses ?? val("maxUses")} /></label>
+			<label class="check"><input type="checkbox" name="active" checked={typed ? typed.get("active") !== null : editing ? editing.active : true} /> Cod activ</label>
+			<div class="flex flex-wrap gap-2">
+				<button type="submit" class="btn btn-primary">{editing ? "Salvează codul" : "Creează codul"}</button>
+				{editing && <a href="/admin/reduceri" class="btn btn-ghost">Renunță</a>}
+			</div>
+			<p class="text-[0.8125rem] text-muted">Reducerea se aplică asupra valorii produselor, nu asupra livrării. Editarea unui cod nu schimbă comenzile deja plasate.</p>
+		</form>
+	</div>
+</Admin>

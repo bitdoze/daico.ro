@@ -1,0 +1,16 @@
+---
+import AuthShell from "../components/account/AuthShell.astro";
+import SignUp from "../islands/auth/SignUp";
+import { turnstileSiteKey } from "../server/env";
+import { safeNext } from "../shared/next";
+
+const next = safeNext(Astro.url.searchParams.get("next"));
+if (Astro.locals.user) return Astro.redirect(next);
+---
+<AuthShell title="Creează cont" description="Cont daico pentru comenzi, adrese și favorite.">
+	<p class="text-muted">În cont vezi comenzile și facturile, salvezi adrese și produse favorite.</p>
+	<SignUp client:load next={next} siteKey={turnstileSiteKey()} />
+	<p class="border-t border-line pt-5 text-sm">
+		Ai deja cont? <a class="link font-semibold" href={`/autentificare?next=${encodeURIComponent(next)}`}>Autentifică-te</a>.
+	</p>
+</AuthShell>

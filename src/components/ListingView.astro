@@ -1,0 +1,251 @@
+---
+/**
+ * Shared listing layout: breadcrumbs, heading, filter form (works without JS), sort, grid, pagination.
+ */
+import Breadcrumbs from "./Breadcrumbs.astro";
+import Icon from "./Icon.astro";
+import ProductCard from "./ProductCard.astro";
+import type { ProductCardData } from "../server/services/catalog";
+import { listingHref, PAGE_SIZE, SORTS, type Facets, type Filters, type ListingParams, type Sort } from "../server/services/listing";
+import { GENDER_LABEL } from "../shared/labels";
+import { formatLei, parseLei } from "../shared/format";
+
+interface Props {
+	title: string;
+	description?: string;
+	/** Rendered intro text (already escaped/Markdown-free plain paragraphs). */
+	intro?: string | null;
+	breadcrumbs: { label: string; href?: string }[];
+	path: string;
+	search: URLSearchParams;
+	params: ListingParams;
+	defaultSort: Sort;
+	facets?: Facets | null;
+	cards: ProductCardData[];
+	total: number;
+	/** Shown instead of the grid when there is nothing (e.g. no search results). */
+	empty?: { title: string; text: string; href?: string; label?: string };
+	/** Search query, kept in links. */
+	query?: string;
+}
+
+const { title, description, intro, breadcrumbs, path, search, params, defaultSort, facets: f, cards, total, empty, query } = Astro.props;
+const { filters, sort, page, filtered } = params;
+const currentPage = page ?? 1;
+const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+const hasFacets = Boolean(f && (f.sizes.length || f.colors.length || f.brands.length || f.genders.length));
+const activeChips = [
+	...filters.sizes.map((v) => ({ key: "marime", value: v, label: `Mărimea ${v}` })),
+	...filters.colors.map((v) => ({ key: "culoare", value: v, label: v })),
+	...filters.brands.map((v) => ({ key: "brand", value: v, label: v })),
+	...filters.genders.map((v) => ({ key: "gen", value: v, label: GENDER_LABEL[v] })),
+	...(filters.min !== null ? [{ key: "pret-min", value: search.get("pret-min") ?? "", label: `de la ${formatLei(filters.min)}` }] : []),
+	...(filters.max !== null ? [{ key: "pret-max", value: search.get("pret-max") ?? "", label: `până la ${formatLei(filters.max)}` }] : []),
+];
+const base = listingHref(path, search, {});
+/** Parameters kept as hidden inputs when submitting the other form. */
+const kept = (except: string[]) =>
+	[...search].filter(([key, value]) => value !== "" && key !== "pagina" && !except.includes(key));
+const minValue = search.get("pret-min") ?? "";
+const maxValue = search.get("pret-max") ?? "";
+---
+<div class="container-x py-5 md:py-8">
+	<Breadcrumbs items={breadcrumbs} />
+
+	<header class="mt-4 mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-2 md:mb-8">
+		<div class="max-w-2xl">
+			<h1 class="h-page">{title}</h1>
+			{description && <p class="mt-2 text-muted">{description}</p>}
+		</div>
+		<p class="text-sm text-muted tabular-nums" aria-live="polite">{total} {total === 1 ? "produs" : "produse"}</p>
+	</header>
+
+	{intro && <p class="prose-daico mb-8 max-w-[75ch] text-[0.9375rem]">{intro}</p>}
+
+	<div class:list={["grid gap-x-8 gap-y-6", hasFacets && "lg:grid-cols-[220px_1fr]"]}>
+		{hasFacets && f && (
+			<aside aria-label="Filtre" class="lg:sticky lg:top-24 lg:self-start">
+				<details class="group border-y border-line lg:border-0" open>
+					<summary class="flex cursor-pointer list-none items-center justify-between py-3 text-sm font-semibold lg:pointer-events-none lg:py-0">
+						<span class="flex items-center gap-2"><Icon name="sliders-horizontal" class="size-4" /> Filtrează</span>
+						<Icon name="chevron-down" class="size-4 transition-transform group-open:rotate-180 lg:hidden" />
+					</summary>
+					<form method="GET" action={path} class="grid gap-5 pb-5 lg:mt-4 lg:pb-0" data-filter-form>
+						{kept(["sortare", "marime", "culoare", "brand", "gen", "pret-min", "pret-max"]).map(([key, value]) => (
+							<input type="hidden" name={key} value={value} />
+						))}
+						{sort !== defaultSort && <input type="hidden" name="sortare" value={sort} />}
+
+						{f.sizes.length > 0 && (
+							<fieldset>
+								<legend class="mb-2 text-[0.8125rem] font-semibold">Mărime</legend>
+								<div class="flex flex-wrap gap-1.5">
+									{f.sizes.map((size) => (
+										<label class="cursor-pointer">
+											<input type="checkbox" name="marime" value={size} checked={filters.sizes.includes(size)} class="peer sr-only" />
+											<span class="flex min-w-10 items-center justify-center rounded-sm border border-line-strong px-2 py-1.5 text-sm peer-checked:border-ink peer-checked:bg-ink peer-checked:text-paper peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink">
+												{size}
+											</span>
+										</label>
+									))}
+								</div>
+							</fieldset>
+						)}
+
+						{f.colors.length > 0 && (
+							<fieldset>
+								<legend class="mb-2 text-[0.8125rem] font-semibold">Culoare</legend>
+								<div class="grid gap-1.5">
+									{f.colors.map(({ color, hex }) => (
+										<label class="check text-sm">
+											<input type="checkbox" name="culoare" value={color} checked={filters.colors.includes(color)} />
+											{hex ? <span class="mt-0.5 size-4 shrink-0 rounded-full border border-line-strong" data-swatch={hex} /> : <span class="mt-0.5 size-4 shrink-0 rounded-full border border-dashed border-line-strong" />}
+											<span>{color}</span>
+										</label>
+									))}
+								</div>
+							</fieldset>
+						)}
+
+						{f.genders.length > 0 && (
+							<fieldset>
+								<legend class="mb-2 text-[0.8125rem] font-semibold">Pentru</legend>
+								<div class="grid gap-1.5">
+									{f.genders.map((g) => (
+										<label class="check text-sm">
+											<input type="checkbox" name="gen" value={g} checked={filters.genders.includes(g)} />
+											<span>{GENDER_LABEL[g]}</span>
+										</label>
+									))}
+								</div>
+							</fieldset>
+						)}
+
+						<fieldset>
+							<legend class="mb-2 text-[0.8125rem] font-semibold">Preț (lei)</legend>
+							<div class="flex items-center gap-2">
+								<input class="input min-w-0" type="text" inputmode="decimal" name="pret-min" placeholder="min" value={minValue} aria-label="Preț minim" />
+								<span aria-hidden="true" class="text-muted">–</span>
+								<input class="input min-w-0" type="text" inputmode="decimal" name="pret-max" placeholder="max" value={maxValue} aria-label="Preț maxim" />
+							</div>
+						</fieldset>
+
+						{f.brands.length > 1 && (
+							<fieldset>
+								<legend class="mb-2 text-[0.8125rem] font-semibold">Brand</legend>
+								<div class="grid max-h-48 gap-1.5 overflow-y-auto pr-1">
+									{f.brands.map((b) => (
+										<label class="check text-sm">
+											<input type="checkbox" name="brand" value={b} checked={filters.brands.includes(b)} />
+											<span>{b}</span>
+										</label>
+									))}
+								</div>
+							</fieldset>
+						)}
+
+						<div class="flex gap-2">
+							<button type="submit" class="btn btn-primary flex-1">Aplică filtrele</button>
+							{activeChips.length > 0 && <a href={listingHref(path, search, {})} class="btn btn-ghost">Șterge</a>}
+						</div>
+					</form>
+				</details>
+			</aside>
+		)}
+
+		<div class="min-w-0">
+			<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+				{activeChips.length > 0 ? (
+					<ul class="flex flex-wrap items-center gap-1.5" aria-label="Filtre active">
+						{activeChips.map((chip) => (
+							<li>
+								<a
+									href={listingHref(path, search, { without: { key: chip.key, value: chip.value } })}
+									class="inline-flex items-center gap-1.5 rounded-sm border border-line-strong py-1 pr-1.5 pl-2.5 text-[0.8125rem] hover:bg-surface"
+								>
+									{chip.label} <Icon name="x" class="size-3.5" />
+									<span class="sr-only">Elimină filtrul</span>
+								</a>
+							</li>
+						))}
+						<li><a href={listingHref(path, search, {})} class="text-[0.8125rem] text-muted underline underline-offset-4 hover:text-ink">Vezi toate</a></li>
+					</ul>
+				) : (
+					<span class="text-sm text-muted">{query ? `Rezultate pentru „${query}”` : ""}</span>
+				)}
+				<form method="GET" action={path} class="flex items-center gap-2">
+					{kept(["sortare"]).map(([key, value]) => (
+						<input type="hidden" name={key} value={value} />
+					))}
+					<label class="text-[0.8125rem] text-muted" for="sortare">Sortează</label>
+					<select id="sortare" name="sortare" class="input min-h-10 w-auto py-1.5 pr-8 text-sm" data-sort>
+						{(Object.keys(SORTS) as Sort[]).filter((s) => s !== "recomandate" || defaultSort === "recomandate").map((s) => (
+							<option value={s} selected={s === sort}>{SORTS[s]}</option>
+						))}
+					</select>
+					<noscript><button type="submit" class="btn btn-secondary btn-sm">Aplică</button></noscript>
+				</form>
+			</div>
+
+			{cards.length > 0 ? (
+				<ul class="grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 md:grid-cols-3 xl:grid-cols-4">
+					{cards.map((product, i) => (
+						<li>
+							<ProductCard product={product} priority={i < 4} sizes="(min-width: 1280px) 23vw, (min-width: 768px) 30vw, 47vw" />
+						</li>
+					))}
+				</ul>
+			) : (
+				<div class="rounded-lg border border-dashed border-line-strong px-6 py-14 text-center">
+					<p class="display text-xl">{empty?.title ?? "Niciun produs pentru filtrele alese."}</p>
+					<p class="mt-2 text-sm text-muted">{empty?.text ?? "Încearcă să elimini câteva filtre."}</p>
+					{activeChips.length > 0 && (
+						<a href={listingHref(path, search, {})} class="btn btn-secondary mt-5">Șterge filtrele</a>
+					)}
+					{!activeChips.length && empty?.href && (
+						<a href={empty.href} class="btn btn-primary mt-5">{empty.label ?? "Vezi toate produsele"}</a>
+					)}
+				</div>
+			)}
+
+			{pages > 1 && (
+				<nav aria-label="Pagini" class="mt-12 flex items-center justify-center gap-1.5">
+					{currentPage > 1 && (
+						<a href={listingHref(path, search, { page: currentPage - 1 })} class="btn btn-secondary btn-sm" rel="prev">
+							<Icon name="chevron-left" class="size-4" /> Anterioară
+						</a>
+					)}
+					{Array.from({ length: pages }, (_, i) => i + 1)
+						.filter((n) => n === 1 || n === pages || Math.abs(n - currentPage) <= 1)
+						.map((n, i, list) => (
+							<>
+								{i > 0 && n - list[i - 1] > 1 && <span class="px-1 text-muted">…</span>}
+								<a
+									href={listingHref(path, search, { page: n })}
+									aria-current={n === currentPage ? "page" : undefined}
+									class:list={["btn btn-sm min-w-10", n === currentPage ? "btn-primary" : "btn-ghost"]}
+								>
+									{n}
+								</a>
+							</>
+						))}
+					{currentPage < pages && (
+						<a href={listingHref(path, search, { page: currentPage + 1 })} class="btn btn-secondary btn-sm" rel="next">
+							Următoarea <Icon name="chevron-right" class="size-4" />
+						</a>
+					)}
+				</nav>
+			)}
+		</div>
+	</div>
+</div>
+
+<script>
+	// Sorting submits immediately; filter checkboxes and prices wait for "Aplică".
+	for (const select of document.querySelectorAll("[data-sort]")) {
+		if (select instanceof HTMLSelectElement) select.addEventListener("change", () => select.form?.requestSubmit());
+	}
+	for (const swatch of document.querySelectorAll("[data-swatch]")) {
+		if (swatch instanceof HTMLElement) swatch.style.backgroundColor = swatch.dataset.swatch ?? "";
+	}
+</script>

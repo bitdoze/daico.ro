@@ -1,0 +1,129 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { asc } from "drizzle-orm";
+import { getDb, mediaBase } from "../../server/env";
+import { categories as categoriesTable } from "../../server/db/schema";
+import { categoryTree } from "../../server/services/catalog";
+import { listingPicture } from "../../lib/pictures";
+import Admin from "../../layouts/Admin.astro";
+import { CATEGORY_KINDS, type CategoryKind } from "../../shared/labels";
+
+const db = getDb();
+const all = await db.select().from(categoriesTable).orderBy(asc(categoriesTable.position), asc(categoriesTable.name));
+const tree = await categoryTree(db);
+const editId = Number(Astro.url.searchParams.get("edit")) || null;
+const editing = editId ? all.find((c) => c.id === editId) ?? null : null;
+
+const save = Astro.getActionResult(actions.adminCatalog.saveCategory);
+if (save && !save.error && save.data) return Astro.redirect(`/admin/categorii?ok=${encodeURIComponent("Categoria a fost salvată.")}`);
+const del = Astro.getActionResult(actions.adminCatalog.deleteCategory);
+if (del && !del.error) return Astro.redirect(`/admin/categorii?ok=${encodeURIComponent("Categoria a fost ștearsă.")}`);
+const upload = Astro.getActionResult(actions.adminCatalog.uploadListingImage);
+if (upload && !upload.error) return Astro.redirect(`/admin/categorii?edit=${editId ?? ""}&ok=${encodeURIComponent("Imaginea a fost încărcată.")}`);
+const removeImage = Astro.getActionResult(actions.adminCatalog.removeListingImage);
+if (removeImage && !removeImage.error) return Astro.redirect(`/admin/categorii?edit=${editId ?? ""}&ok=${encodeURIComponent("Imaginea a fost ștearsă.")}`);
+
+const failed = [save, del, upload, removeImage].find((r) => r?.error)?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+const typed = save?.error ? await Astro.request.formData() : null;
+const val = (name: string, fallback = "") => typed?.get(name)?.toString() ?? (editing ? String((editing as unknown as Record<string, unknown>)[name] ?? "") : fallback);
+const currentImage = editing ? listingPicture(mediaBase(), editing.imageKey, editing.name) : null;
+const roots = all.filter((c) => c.parentId === null);
+const editHref = editing ? `/admin/categorii?edit=${editing.id}` : "/admin/categorii";
+---
+<Admin title="Categorii" error={error}>
+	<a slot="actions" href="/admin/categorii" class="btn btn-ghost btn-sm">Categorie nouă</a>
+
+	<div class="grid gap-6 xl:grid-cols-[1fr_420px]">
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Imagine</th><th>Nume</th><th>Adresă</th><th>Tip</th><th></th></tr></thead>
+					<tbody>
+						{tree.map((root) => (
+							<>
+								<tr>
+									<td>{(() => { const pic = listingPicture(mediaBase(), root.imageKey, root.name, 400, 500); return pic ? <img src={pic.src} alt="" width="40" height="50" loading="lazy" class="photo aspect-4/5 w-10 rounded-sm" /> : <span class="block size-10 rounded-sm bg-surface" />; })()}</td>
+									<td class="font-semibold">{root.name}</td>
+									<td class="font-mono text-xs">/{root.slug}</td>
+									<td>{CATEGORY_KINDS.includes(root.kind as CategoryKind) ? root.kind : "altele"}</td>
+									<td class="text-right"><a href={`/admin/categorii?edit=${root.id}`} class="btn btn-ghost btn-sm">Editează</a></td>
+								</tr>
+								{root.children.map((child) => (
+									<tr>
+										<td><span class="pl-3 text-muted">↳</span></td>
+										<td class="pl-6">{child.name}</td>
+										<td class="font-mono text-xs">/{root.slug}/{child.slug}</td>
+										<td>{child.kind}</td>
+										<td class="text-right"><a href={`/admin/categorii?edit=${child.id}`} class="btn btn-ghost btn-sm">Editează</a></td>
+									</tr>
+								))}
+							</>
+						))}
+						{all.length === 0 && <tr><td colspan="5" class="py-10 text-center text-muted">Nicio categorie. Creează prima categorie (de exemplu „Haine”, „Pantofi”, „Genți”).</td></tr>}
+					</tbody>
+				</table>
+			</div>
+		</div>
+
+		<div class="space-y-4">
+			<form method="POST" action={`/admin/categorii${actions.adminCatalog.saveCategory}`} class="card space-y-4">
+				<h2 class="h-card">{editing ? `Editează: ${editing.name}` : "Categorie nouă"}</h2>
+				{editing && <input type="hidden" name="id" value={editing.id} />}
+				<label class="block text-sm"><span class="label">Nume</span><input class="input" name="name" required maxlength={60} value={val("name")} /></label>
+				<label class="block text-sm"><span class="label">Slug</span><input class="input" name="slug" maxlength={60} value={val("slug")} placeholder="se generează din nume" /></label>
+				<label class="block text-sm"><span class="label">Părinte</span>
+					<select class="input" name="parentId">
+						<option value="">Fără părinte (categorie principală)</option>
+						{roots.filter((r) => r.id !== editing?.id).map((r) => <option value={r.id} selected={Number(val("parentId")) === r.id}>{r.name}</option>)}
+					</select>
+				</label>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<label class="block text-sm"><span class="label">Tip de produse</span>
+						<select class="input" name="kind">
+							{CATEGORY_KINDS.map((k) => <option value={k} selected={val("kind", "altele") === k}>{k}</option>)}
+						</select>
+					</label>
+					<label class="block text-sm"><span class="label">Ordine în meniu</span><input class="input" name="position" inputmode="numeric" value={val("position", "0")} /></label>
+				</div>
+				<label class="block text-sm"><span class="label">Descriere (opțional)</span><textarea class="input" name="description" rows={3} maxlength={2000}>{val("description")}</textarea></label>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<label class="block text-sm"><span class="label">Titlu SEO</span><input class="input" name="seoTitle" maxlength={70} value={val("seoTitle")} /></label>
+					<label class="block text-sm"><span class="label">Descriere SEO</span><input class="input" name="seoDescription" maxlength={170} value={val("seoDescription")} /></label>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<button type="submit" class="btn btn-primary">{editing ? "Salvează categoria" : "Creează categoria"}</button>
+					{editing && <a href="/admin/categorii" class="btn btn-ghost">Renunță</a>}
+				</div>
+			</form>
+
+			{editing && (
+				<>
+					<div class="card space-y-3">
+						<h2 class="h-card">Imagine</h2>
+						{currentImage && <img src={currentImage.src} srcset={currentImage.srcset || undefined} alt="" width="400" height="500" class="photo aspect-4/5 w-32 rounded-sm" />}
+						<form method="POST" action={`${editHref}${actions.adminCatalog.uploadListingImage}`} class="flex flex-wrap items-end gap-2">
+							<input type="hidden" name="target" value="category" />
+							<input type="hidden" name="id" value={editing.id} />
+							<input type="file" name="file" accept="image/jpeg,image/png,image/webp,image/avif" required class="block max-w-full text-sm file:mr-2 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-paper" />
+							<button type="submit" class="btn btn-secondary btn-sm">Încarcă</button>
+						</form>
+						{currentImage && (
+							<form method="POST" action={`${editHref}${actions.adminCatalog.removeListingImage}`}>
+								<input type="hidden" name="target" value="category" />
+								<input type="hidden" name="id" value={editing.id} />
+								<button type="submit" class="btn btn-danger btn-sm">Șterge imaginea</button>
+							</form>
+						)}
+					</div>
+					<form method="POST" action={`${editHref}${actions.adminCatalog.deleteCategory}`} class="card">
+						<input type="hidden" name="id" value={editing.id} />
+						<h2 class="h-card mb-2">Șterge categoria</h2>
+						<p class="mb-3 text-sm text-muted">Se poate șterge doar dacă nu are produse sau subcategorii.</p>
+						<button type="submit" class="btn btn-danger btn-sm">Șterge categoria</button>
+					</form>
+				</>
+			)}
+		</div>
+	</div>
+</Admin>

@@ -1,0 +1,8 @@
+# Local development secrets (copy to .dev.vars). Generate a long random value for BETTER_AUTH_SECRET.
+BETTER_AUTH_SECRET=schimba-cu-un-sir-aleator-lung-de-minimum-32-caractere
+# Optional: enable Turnstile (set the same site key in TURNSTILE_SITE_KEY for the config).
+# TURNSTILE_SECRET_KEY=
+# TURNSTILE_SITE_KEY=
+# Optional: enable card payments (Stripe test keys).
+# STRIPE_SECRET_KEY=
+# STRIPE_WEBHOOK_SECRET=

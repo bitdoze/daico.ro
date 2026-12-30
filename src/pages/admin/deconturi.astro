@@ -1,0 +1,141 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Admin from "../../layouts/Admin.astro";
+import { getDb } from "../../server/env";
+import { matchBorderou, settledPayments, unsettledPayments } from "../../server/services/admin-ops";
+import { formatDateTime, formatLei } from "../../shared/format";
+
+const db = getDb();
+const today = new Date().toISOString().slice(0, 10);
+
+const settle = Astro.getActionResult(actions.adminOrders.settle);
+if (settle && !settle.error) return Astro.redirect(`/admin/deconturi?ok=${encodeURIComponent("Plata a fost marcată decontată.")}`);
+const preview = Astro.getActionResult(actions.adminOrders.borderouPreview);
+const applyResult = Astro.getActionResult(actions.adminOrders.borderouApply);
+if (applyResult && !applyResult.error && applyResult.data) {
+	return Astro.redirect(`/admin/deconturi?ok=${encodeURIComponent(`Borderou aplicat: ${applyResult.data.settled} plăți decontate.`)}`);
+}
+const importFailed = [preview, applyResult].find((r) => r?.error)?.error;
+const importError = importFailed ? (isInputError(importFailed) ? "Alege fișierul CSV." : importFailed.message) : "";
+const failed = settle?.error;
+const error = [failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") : failed.message) : "", importError].filter(Boolean).join(" ");
+
+const [unsettled, settled] = await Promise.all([unsettledPayments(db), settledPayments(db, 60)]);
+
+// Borderou: a posted file is previewed in the same response; the confirm form carries only the good rows.
+let matches: Awaited<ReturnType<typeof matchBorderou>> | null = null;
+if (preview && !preview.error && preview.data) {
+	const rows = preview.data;
+	matches = await matchBorderou(
+		db,
+		rows.map((r) => ({ line: r.line, awb: r.awb, amount: r.amount, date: r.date ? new Date(r.date) : null })),
+	);
+}
+const STATE_LABEL: Record<string, string> = {
+	ok: "Decontat", diferenta: "Sumă diferită", negasit: "AWB negăsit", decontat: "Deja decontat", duplicat: "Duplicat în fișier", invalid: "Rând invalid", ambiguu: "AWB ambiguu",
+};
+const good = matches?.filter((m) => (m.state === "ok" || m.state === "diferenta") && m.awb && m.amount && m.date) ?? [];
+const applyPayload = JSON.stringify(good.map((m) => ({ awb: m.awb, amount: m.amount, date: m.date!.toISOString() })));
+---
+<Admin title="Deconturi ramburs curier" error={error}>
+	<p class="mb-4 max-w-3xl text-sm text-muted">
+		Plățile încasate de curier pentru comenzile ramburs, până ajung în cont. Marchează fiecare plată când apare în extrasul curierului, fie
+		încarcă borderoul CSV (<code>awb;suma;data</code>, separator „;” sau tab).
+	</p>
+
+	<section class="card mb-6" aria-labelledby="neincasate">
+		<h2 id="neincasate" class="h-card mb-3">De încasat ({unsettled.length}) — {formatLei(unsettled.reduce((s, p) => s + p.amount, 0))}</h2>
+		{unsettled.length === 0 ? (
+			<p class="text-sm text-muted">Nicio plată în așteptare.</p>
+		) : (
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Comandă</th><th>AWB</th><th>Curier</th><th>Încasat la livrare</th><th class="text-right">Sumă</th><th>Decontare</th></tr></thead>
+					<tbody>
+						{unsettled.map((p) => (
+							<tr>
+								<td><a class="link" href={`/admin/comenzi/${p.orderId}`}>#{p.number}</a></td>
+								<td class="font-mono text-xs">{p.awb ?? "—"}</td>
+								<td>{p.courier ?? "—"}</td>
+								<td class="whitespace-nowrap">{formatDateTime(p.receivedAt)}</td>
+								<td class="text-right font-semibold whitespace-nowrap">{formatLei(p.amount)}</td>
+								<td>
+									<form method="POST" action={`/admin/deconturi${actions.adminOrders.settle}`} class="flex items-center gap-1.5">
+										<input type="hidden" name="paymentId" value={p.paymentId} />
+										<input class="input min-h-9 w-24 py-1 text-sm" name="amount" inputmode="decimal" value={(p.amount / 100).toFixed(2).replace(".", ",")} aria-label={`Sumă decontată pentru comanda ${p.number}`} />
+										<input class="input min-h-9 w-32 py-1 text-sm" type="date" name="date" value={today} aria-label={`Data decontării pentru comanda ${p.number}`} />
+										<button type="submit" class="btn btn-secondary btn-sm">Decontează</button>
+									</form>
+								</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		)}
+	</section>
+
+	<section class="card mb-6" aria-labelledby="borderou">
+		<h2 id="borderou" class="h-card mb-1">Borderou de la curier</h2>
+		<p class="mb-4 text-sm text-muted">Fișierul se citește și se compară cu plățile deschise înainte de aplicare. Doar rândurile „Decontat” și „Sumă diferită” se aplică; restul sunt ignorate.</p>
+		<form method="POST" action={`/admin/deconturi${actions.adminOrders.borderouPreview}`} class="flex flex-wrap items-end gap-3">
+			<label class="block text-sm"><span class="label">Fișier CSV</span><input type="file" name="file" accept=".csv,.txt,text/csv" required class="block text-sm file:mr-3 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-3 file:py-2 file:text-sm file:font-semibold file:text-paper" /></label>
+			<button type="submit" class="btn btn-secondary">Previzualizează</button>
+		</form>
+
+		{matches && (
+			<div class="mt-5">
+				<div class="table-wrap">
+					<table class="table">
+						<thead><tr><th>Rând</th><th>AWB</th><th>Comandă</th><th class="text-right">Sumă fișier</th><th class="text-right">Sumă așteptată</th><th>Data</th><th>Rezultat</th></tr></thead>
+						<tbody>
+							{matches.map((m) => (
+								<tr>
+									<td>{m.line}</td>
+									<td class="font-mono text-xs">{m.awb || "—"}</td>
+									<td>{m.number ? `#${m.number}` : "—"}</td>
+									<td class="text-right">{m.amount !== null ? formatLei(m.amount) : "—"}</td>
+									<td class="text-right">{m.expected !== undefined ? formatLei(m.expected) : "—"}</td>
+									<td class="whitespace-nowrap">{m.date ? formatDateTime(m.date) : "—"}</td>
+									<td><span class:list={["badge", m.state === "ok" ? "badge-success" : m.state === "diferenta" ? "badge-warning" : "badge-danger"]}>{STATE_LABEL[m.state] ?? m.state}</span></td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				{good.length > 0 ? (
+					<form method="POST" action={`/admin/deconturi${actions.adminOrders.borderouApply}`} class="mt-4">
+						<input type="hidden" name="rows" value={applyPayload} />
+						<button type="submit" class="btn btn-primary">Aplică borderoul ({good.length} plăți)</button>
+					</form>
+				) : (
+					<p class="mt-3 text-sm text-muted">Niciun rând de aplicat.</p>
+				)}
+			</div>
+		)}
+	</section>
+
+	<section aria-labelledby="decontate">
+		<h2 id="decontate" class="h-section mb-3">Decontate recent</h2>
+		<div class="card overflow-hidden p-0">
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Comandă</th><th>AWB</th><th>Curier</th><th class="text-right">Încasat</th><th class="text-right">Decontat</th><th>Data decontării</th></tr></thead>
+					<tbody>
+						{settled.length === 0 && <tr><td colspan="6" class="py-8 text-center text-muted">Nicio decontare încă.</td></tr>}
+						{settled.map((p) => (
+							<tr>
+								<td><a class="link" href={`/admin/comenzi/${p.orderId}`}>#{p.number}</a></td>
+								<td class="font-mono text-xs">{p.awb ?? "—"}</td>
+								<td>{p.courier ?? "—"}</td>
+								<td class="text-right">{formatLei(p.amount)}</td>
+								<td class:list={["text-right", p.settledAmount !== null && p.settledAmount !== p.amount && "font-semibold text-warning"]}>{p.settledAmount !== null ? formatLei(p.settledAmount) : "—"}</td>
+								<td class="whitespace-nowrap">{p.settledAt ? formatDateTime(p.settledAt) : "—"}</td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</div>
+	</section>
+</Admin>

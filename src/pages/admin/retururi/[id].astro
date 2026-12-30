@@ -1,0 +1,219 @@
+---
+import { actions, isInputError } from "astro:actions";
+import { eq } from "drizzle-orm";
+import Admin from "../../../layouts/Admin.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { orderItems, refunds as refundsTable, withdrawalItems, withdrawals } from "../../../server/db/schema";
+import { orderDetails, refundableAmount } from "../../../server/services/orders";
+import { suggestedRefund, WITHDRAWAL_DAYS } from "../../../server/services/returns";
+import { formatDateTime, formatLei } from "../../../shared/format";
+import { RETURN_KIND_LABEL, RETURN_STATUS_LABEL } from "../../../shared/labels";
+
+const db = getDb();
+const id = Number(Astro.params.id);
+const withdrawal = Number.isSafeInteger(id) ? await db.select().from(withdrawals).where(eq(withdrawals.id, id)).get() : undefined;
+if (!withdrawal) return new Response("Returul nu există.", { status: 404 });
+
+const redirects: [ReturnType<typeof Astro.getActionResult>, string][] = [
+	[Astro.getActionResult(actions.adminOrders.receive), "Recepția a fost salvată."],
+	[Astro.getActionResult(actions.adminOrders.inspect), "Verificarea a fost salvată."],
+	[Astro.getActionResult(actions.adminOrders.reject), "Returul a fost respins."],
+	[Astro.getActionResult(actions.adminOrders.refund), "Rambursarea a fost creată."],
+	[Astro.getActionResult(actions.adminOrders.completeRefund), "Rambursarea a fost închisă."],
+	[Astro.getActionResult(actions.adminOrders.failRefund), "Rambursarea a fost marcată eșuată."],
+];
+for (const [result, message] of redirects) {
+	if (result && !result.error) return Astro.redirect(`/admin/retururi/${id}?ok=${encodeURIComponent(message)}`);
+}
+const failed = redirects.find(([r]) => r?.error)?.[0]?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+
+const [lines, details, orderRefunds, refundable] = await Promise.all([
+	db
+		.select({ line: withdrawalItems, item: orderItems })
+		.from(withdrawalItems)
+		.innerJoin(orderItems, eq(orderItems.id, withdrawalItems.orderItemId))
+		.where(eq(withdrawalItems.withdrawalId, id)),
+	orderDetails(db, withdrawal.orderId),
+	db.select().from(refundsTable).where(eq(refundsTable.orderId, withdrawal.orderId)),
+	refundableAmount(db, withdrawal.orderId),
+]);
+const { order, items: orderLines } = details;
+const relatedRefunds = orderRefunds.filter((r) => r.withdrawalId === id || r.withdrawalId === null);
+const media = mediaBase().replace(/\/$/, "");
+const now = Date.now();
+const overdue = withdrawal.refundDueAt && withdrawal.refundDueAt.getTime() < now && withdrawal.status !== "rambursata" && withdrawal.status !== "respinsa" && withdrawal.status !== "anulata";
+const allChecked = lines.length > 0 && lines.every((l) => l.line.received === l.line.qty && l.line.accepted + l.line.rejected === l.line.qty);
+const suggested = suggestedRefund(
+	order,
+	orderLines,
+	lines.filter((l) => l.line.received > 0).map((l) => ({ orderItemId: l.line.orderItemId, qty: l.line.received })),
+);
+const hasRefund = relatedRefunds.some((r) => r.status === "in_curs" || r.status === "efectuata");
+const operationKey = crypto.randomUUID();
+const money = (bani: number) => (bani / 100).toFixed(2).replace(".", ",");
+const canRefund = withdrawal.kind !== "schimb" && !hasRefund && refundable > 0 && (withdrawal.status === "verificata" || withdrawal.status === "receptionata" || withdrawal.status === "primita");
+---
+<Admin title={`Retur #${withdrawal.id} — ${RETURN_KIND_LABEL[withdrawal.kind]}`} error={error}>
+	<a slot="actions" href="/admin/retururi" class="btn btn-ghost btn-sm">Toate retururile</a>
+	<a slot="actions" href={`/admin/comenzi/${order.id}`} class="btn btn-secondary btn-sm">Comanda #{order.number}</a>
+
+	<dl class="mb-5 grid gap-3 rounded-lg border border-line bg-paper p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+		<div><dt class="text-muted">Stare retur</dt><dd class="mt-0.5 font-semibold">{RETURN_STATUS_LABEL[withdrawal.status]}</dd></div>
+		<div><dt class="text-muted">Anunțat</dt><dd class="mt-0.5">{formatDateTime(withdrawal.createdAt)}</dd></div>
+		<div><dt class="text-muted">Termen rambursare{withdrawal.kind !== "retragere" ? "" : ` (${WITHDRAWAL_DAYS} zile)`}</dt><dd class:list={["mt-0.5", overdue && "font-semibold text-accent"]}>{withdrawal.refundDueAt ? formatDateTime(withdrawal.refundDueAt) : "—"}</dd></div>
+		<div><dt class="text-muted">Confirmare pe email</dt><dd class="mt-0.5">{withdrawal.confirmationSentAt ? <span class="text-success">{formatDateTime(withdrawal.confirmationSentAt)}</span> : <span class="font-semibold text-accent">Netrimisă încă</span>}</dd></div>
+		<div><dt class="text-muted">Client</dt><dd class="mt-0.5">{withdrawal.name}</dd></div>
+		<div><dt class="text-muted">Email</dt><dd class="mt-0.5 break-all"><a class="link" href={`mailto:${withdrawal.email}`}>{withdrawal.email}</a></dd></div>
+		<div><dt class="text-muted">IBAN (pentru rambursări)</dt><dd class="mt-0.5 font-mono text-xs">{withdrawal.iban || "—"}</dd></div>
+		<div><dt class="text-muted">Stare comandă</dt><dd class="mt-0.5">{order.status} · plată {order.paymentMethod} / {order.paymentStatus}</dd></div>
+	</dl>
+	{withdrawal.reason && <p class="alert mb-5 text-sm"><strong>Motivul clientului:</strong> {withdrawal.reason}</p>}
+	{withdrawal.note && <p class="alert mb-5 text-sm"><strong>Notă:</strong> {withdrawal.note}</p>}
+
+	<div class="grid gap-6 xl:grid-cols-[1fr_380px]">
+		<div class="min-w-0 space-y-6">
+			<section class="card" aria-labelledby="linii">
+				<h2 id="linii" class="h-card mb-3">Produse</h2>
+				{lines.length === 0 ? (
+					<p class="text-sm text-muted">{order.status === "anulata" ? "Comanda a fost anulată înainte de expediere; nu sunt produse de recepționat." : "Nicio poziție de retur înregistrată."}</p>
+				) : (
+					<>
+						<div class="table-wrap">
+							<table class="table">
+								<thead><tr><th>Produs</th><th class="text-right">Cerut</th><th class="text-right">Recepționat</th><th class="text-right">Vandabil</th><th class="text-right">Indisponibil</th></tr></thead>
+								<tbody>
+									{lines.map(({ line, item }) => (
+										<tr>
+											<td>
+												<div class="flex items-center gap-3">
+													{item.imageKey && <img src={`${media}/${item.imageKey}-400.webp`} alt="" width="36" height="45" class="photo aspect-4/5 w-9 rounded-sm" />}
+													<span><span class="font-medium">{item.name}</span><span class="block text-xs text-muted">{[item.color, item.size && `mărimea ${item.size}`, item.sku].filter(Boolean).join(", ")}</span></span>
+												</div>
+											</td>
+											<td class="text-right">{line.qty}</td>
+											<td class="text-right">{line.received}</td>
+											<td class="text-right">{line.accepted}</td>
+											<td class="text-right">{line.rejected}</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+
+						{(withdrawal.status === "primita" || withdrawal.status === "receptionata") && (
+							<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.receive}`} class="mt-5 border-t border-line pt-4">
+								<input type="hidden" name="id" value={id} />
+								<h3 class="mb-2 text-sm font-semibold">1. Recepția coletului</h3>
+								<p class="mb-3 text-xs text-muted">Câte bucăți din fiecare poziție au ajuns efectiv. Produsele intră în stoc ca indisponibile până la verificare.</p>
+								<div class="flex flex-wrap items-end gap-3">
+									{lines.map(({ line, item }) => (
+										<label class="block text-sm"><span class="label">{item.name} · {item.size || item.color}</span>
+											<input class="input w-24" type="number" name={`received_${line.id}`} min={line.received} max={line.qty} value={line.received} />
+										</label>
+									))}
+									<button type="submit" class="btn btn-primary">Salvează recepția</button>
+								</div>
+							</form>
+						)}
+
+						{withdrawal.status === "receptionata" && (
+							<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.inspect}`} class="mt-5 border-t border-line pt-4">
+								<input type="hidden" name="id" value={id} />
+								<h3 class="mb-2 text-sm font-semibold">2. Verificarea produselor</h3>
+								<p class="mb-3 text-xs text-muted">Vandabil = revine la vânzare; indisponibil = rămâne blocat până îl scoți din stoc. Fiecare unitate recepționată trebuie încadrată.</p>
+								<div class="space-y-3">
+									{lines.map(({ line, item }) => (
+										<div class="flex flex-wrap items-end gap-3">
+											<span class="min-w-48 flex-1 text-sm font-medium">{item.name} <span class="text-muted">({[item.color, item.size].filter(Boolean).join(" / ")}) — recepționate {line.received}</span></span>
+											<label class="block text-sm"><span class="label">Vandabil</span><input class="input w-20" type="number" name={`accepted_${line.id}`} min={line.accepted} max={line.received} value={allChecked ? line.accepted : line.received - line.rejected} /></label>
+											<label class="block text-sm"><span class="label">Indisponibil</span><input class="input w-20" type="number" name={`rejected_${line.id}`} min={line.rejected} max={line.received} value={allChecked ? line.rejected : line.rejected} /></label>
+										</div>
+									))}
+								</div>
+								<button type="submit" class="btn btn-primary mt-4">Salvează verificarea</button>
+							</form>
+						)}
+					</>
+				)}
+			</section>
+
+			{relatedRefunds.length > 0 && (
+				<section class="card" aria-labelledby="rambursari">
+					<h2 id="rambursari" class="h-card mb-3">Rambursări</h2>
+					<ul class="space-y-3 text-sm">
+						{relatedRefunds.map((r) => (
+							<li class="border-t border-line pt-3 first:border-0 first:pt-0">
+								<p class="font-semibold">{formatLei(r.amount)} · {r.method} · <span class="badge">{r.status}</span></p>
+								<p class="text-xs text-muted">produse {formatLei(r.productsAmount)}, livrare {formatLei(r.shippingAmount)}{r.reference ? ` · ref. ${r.reference}` : ""}</p>
+								{r.status === "in_curs" && (
+									<div class="mt-2 grid gap-1.5 sm:grid-cols-2">
+										<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.completeRefund}`} class="flex gap-1.5">
+											<input type="hidden" name="id" value={r.id} />
+											<input class="input min-h-9 py-1 text-sm" name="reference" placeholder="referință plată" required />
+											<button class="btn btn-secondary btn-sm">Finalizat</button>
+										</form>
+										<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.failRefund}`} class="flex gap-1.5">
+											<input type="hidden" name="id" value={r.id} />
+											<input class="input min-h-9 py-1 text-sm" name="reason" placeholder="motiv eșec" required />
+											<button class="btn btn-danger btn-sm">Eșuat</button>
+										</form>
+									</div>
+								)}
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+		</div>
+
+		<aside class="space-y-4">
+			<section class="card" aria-labelledby="refund">
+				<h2 id="refund" class="h-card mb-2">Rambursare</h2>
+				{canRefund ? (
+					<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.refund}`} class="space-y-2 text-sm">
+						<input type="hidden" name="orderId" value={order.id} />
+						<input type="hidden" name="withdrawalId" value={id} />
+						<input type="hidden" name="operationKey" value={operationKey} />
+						<label class="block"><span class="label">Produse (lei)</span><input class="input" name="products" inputmode="decimal" value={money(suggested.products)} /></label>
+						<label class="block"><span class="label">Livrare (lei)</span><input class="input" name="shipping" inputmode="decimal" value={money(suggested.shipping)} /></label>
+						<label class="block"><span class="label">Metodă</span>
+							<select class="input" name="method">
+								<option value="transfer">Transfer bancar</option>
+								<option value="card">Card (Stripe — se execută imediat)</option>
+								<option value="numerar">Numerar</option>
+							</select>
+						</label>
+						<button type="submit" class="btn btn-primary w-full">Creează rambursarea</button>
+						<p class="text-xs text-muted">Maxim de rambursat pe comandă: {formatLei(refundable)}. Pentru transfer, finalizează după ce faci plata, cu referința ordinului de plată.</p>
+					</form>
+				) : (
+					<p class="text-sm text-muted">
+						{withdrawal.kind === "schimb" ? "Schimbul nu presupune rambursare de bani." : hasRefund ? "Rambursarea a fost deja creată pentru acest retur." : refundable <= 0 ? "Nu este nimic de rambursat." : "Verifică recepția produselor înainte de a crea rambursarea."}
+					</p>
+				)}
+			</section>
+
+			{withdrawal.status === "primita" && (
+				<section class="card" aria-labelledby="respinge">
+					<h2 id="respinge" class="h-card mb-2">Respinge returul</h2>
+					<form method="POST" action={`/admin/retururi/${id}${actions.adminOrders.reject}`} class="space-y-2 text-sm">
+						<input type="hidden" name="id" value={id} />
+						<textarea class="input" name="note" rows={2} placeholder="Motivul (ex: excepție de igienă)" required />
+						<button type="submit" class="btn btn-danger btn-sm">Respinge returul</button>
+					</form>
+				</section>
+			)}
+
+			<section class="card text-sm" aria-labelledby="comanda">
+				<h2 id="comanda" class="h-card mb-2">Comanda #{order.number}</h2>
+				<ul class="space-y-1">
+					{orderLines.map((item) => (
+						<li class="flex justify-between gap-2"><span class="truncate">{item.qty} × {item.name} <span class="text-muted">{[item.color, item.size].filter(Boolean).join(" / ")}</span></span><span class="shrink-0">{formatLei(item.unitPrice * item.qty)}</span></li>
+					))}
+				</ul>
+				<p class="mt-2 border-t border-line pt-2 text-muted">Livrare {formatLei(order.shippingTotal)} · total {formatLei(order.total)}</p>
+			</section>
+		</aside>
+	</div>
+</Admin>

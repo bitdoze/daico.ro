@@ -1,0 +1,28 @@
+---
+title: "Livrare și plată"
+description: "Cât costă și cât durează livrarea pe daico.ro, cum poți plăti și ce faci la primirea coletului."
+---
+
+import { formatLei } from "../../shared/format";
+
+## Unde și cât durează
+
+Livrăm în România, prin curier. Termenul estimat de livrare este de {props.shop.shipping.estimate} de la confirmarea comenzii.
+
+## Cât costă
+
+Livrarea costă {formatLei(props.shop.shipping.fee)}.{props.shop.shipping.freeThreshold !== null && ` Este gratuită pentru comenzile de cel puțin ${formatLei(props.shop.shipping.freeThreshold)}, după reduceri.`} Suma exactă apare în coș și la finalizarea comenzii, înainte de a o trimite.
+
+## Cum plătești
+
+- **Ramburs:** plătești curierului la primirea coletului.
+{props.shop.checkout.bankTransfer && <ul><li><strong>Transfer bancar:</strong> primești datele de plată după comandă. Produsele rămân rezervate {props.shop.checkout.transferDays} zile; comanda pleacă după ce încasăm banii.</li></ul>}
+{props.card && <ul><li><strong>Card:</strong> plătești pe pagina securizată Stripe. Datele cardului nu ajung pe serverele noastre.</li></ul>}
+
+{props.shop.checkout.phoneConfirmAbove !== null && <p>Comenzile de peste {formatLei(props.shop.checkout.phoneConfirmAbove)} le confirmăm telefonic înainte de expediere.</p>}
+
+## La primirea coletului
+
+Verifică ambalajul. Dacă este desfăcut sau deteriorat, cere curierului să consemneze acest lucru și [scrie-ne](/contact) cu numărul comenzii și fotografii. Dacă lipsește un produs sau ai primit altceva, anunță-ne la fel.
+
+Dacă mărimea nu se potrivește, vezi [retur și schimb](/retur).

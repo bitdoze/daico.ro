@@ -1,0 +1,225 @@
+---
+import Breadcrumbs from "../../components/Breadcrumbs.astro";
+import GuaranteeNotice from "../../components/GuaranteeNotice.astro";
+import Icon from "../../components/Icon.astro";
+import ProductCard from "../../components/ProductCard.astro";
+import ProductPurchase from "../../islands/ProductPurchase";
+import Shop from "../../layouts/Shop.astro";
+import { getDb, mediaBase, siteUrl } from "../../server/env";
+import { productCards } from "../../server/services/catalog";
+import { similarIds } from "../../server/services/listing";
+import { getSettings } from "../../server/services/settings";
+import { isFavorite, movedTo, plainText, productBySlug } from "../../server/services/storefront";
+import { ATTRIBUTE_FIELDS, GENDER_LABEL } from "../../shared/labels";
+import { formatLei } from "../../shared/format";
+import { picture } from "../../shared/media";
+
+const db = getDb();
+const slug = Astro.params.slug!;
+const path = `/produs/${slug}`;
+const { product, detail } = await productBySlug(db, slug);
+
+if (!product || !detail) {
+	const moved = await movedTo(db, path);
+	if (moved?.toPath) return Astro.redirect(moved.toPath, 301);
+	if (moved) return new Response("Produsul nu mai este disponibil.", { status: 410 });
+	return new Response("Produsul nu a fost găsit.", { status: 404 });
+}
+
+const [shop, favorite, similar] = await Promise.all([
+	getSettings(db),
+	Astro.locals.user ? isFavorite(db, Astro.locals.user.id, product.id) : Promise.resolve(false),
+	similarIds(db, product.id, detail.category.id, detail.familyIds).then((ids) => productCards(db, mediaBase(), ids)),
+]);
+
+const variants = detail.variants
+	.map((v) => ({
+		id: v.id,
+		sku: v.sku,
+		size: v.size,
+		color: v.color,
+		colorHex: v.colorHex,
+		price: v.price,
+		compareAt: v.compareAtPrice && v.compareAtPrice > v.price ? v.compareAtPrice : null,
+		available: Math.max(0, v.onHand - v.reserved - v.unavailable),
+		insoleMm: v.insoleMm,
+	}))
+	// In stock first, then in size order handled by admin; keep saved order.
+const images = detail.images.map((img) => {
+	const p = picture(mediaBase(), img, product.name);
+	return { src: p.src, srcset: p.srcset, alt: p.alt, color: img.color, width: p.width, height: p.height };
+});
+
+const categoryHref = detail.parent ? `/${detail.parent.slug}/${detail.category.slug}` : `/${detail.category.slug}`;
+const crumbs = [
+	...(detail.parent ? [{ label: detail.parent.name, href: `/${detail.parent.slug}` }] : []),
+	{ label: detail.category.name, href: categoryHref },
+	{ label: product.name },
+];
+const initialSku = Astro.url.searchParams.get("varianta");
+const selling = variants.filter((v) => v.available > 0);
+const cheapest = (selling.length ? selling : variants).reduce((a, b) => (b.price < a.price ? b : a));
+const inStock = selling.length > 0;
+
+const metaDescription = product.seoDescription || plainText(product.descriptionHtml).slice(0, 155) || `${product.name} — ${product.brand ? `${product.brand}, ` : ""}disponibil în magazinul daico.`;
+const title = product.seoTitle || product.name;
+const base = siteUrl();
+const productUrl = new URL(path, base).href;
+const ld: Record<string, unknown> = {
+	"@context": "https://schema.org",
+	"@type": variants.length > 1 ? "ProductGroup" : "Product",
+	name: product.name,
+	description: plainText(product.descriptionHtml) || metaDescription,
+	url: productUrl,
+	...(product.brand && { brand: { "@type": "Brand", name: product.brand } }),
+	...(detail.images[0] && { image: detail.images[0].widths.map((w) => `${mediaBase().replace(/\/$/, "")}/${detail.images[0].baseKey}-${w}.webp`) }),
+	...(variants.length > 1 && { productGroupID: String(product.id), variesBy: ["https://schema.org/size", "https://schema.org/color"] }),
+	offers: {
+		"@type": "AggregateOffer",
+		priceCurrency: "RON",
+		lowPrice: (cheapest.price / 100).toFixed(2),
+		highPrice: (variants.reduce((a, b) => (b.price > a.price ? b : a)).price / 100).toFixed(2),
+		offerCount: variants.length,
+		availability: inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+		url: productUrl,
+	},
+	...(variants.length > 1 && {
+		hasVariant: variants.map((v) => ({
+			"@type": "Product",
+			name: `${product.name}${v.size ? `, mărimea ${v.size}` : ""}${v.color ? `, ${v.color}` : ""}`,
+			sku: v.sku,
+			offers: {
+				"@type": "Offer",
+				priceCurrency: "RON",
+				price: (v.price / 100).toFixed(2),
+				sku: v.sku,
+				availability: v.available > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+				url: `${productUrl}?varianta=${encodeURIComponent(v.sku)}`,
+			},
+		})),
+	}),
+};
+
+const kind = detail.category.kind;
+const attributeRows = ATTRIBUTE_FIELDS[kind].map((f) => ({ label: f.label, value: product.attributes[f.key] })).filter((r) => r.value);
+const seenMeasurementSizes = new Set<string>();
+const measured = variants.filter((v) => {
+	if (seenMeasurementSizes.has(v.size)) return false;
+	const current = detail.variants.find((d) => d.id === v.id);
+	if (!v.insoleMm && !current?.measurements) return false;
+	seenMeasurementSizes.add(v.size);
+	return true;
+});
+const noReturn = product.noReturnAfterUnsealing;
+const returnDays = 14;
+---
+<Shop title={title} description={metaDescription} image={images[0]?.src} ogType="product" jsonLd={ld}>
+	<div class="container-x py-5 md:py-8">
+		<Breadcrumbs items={crumbs} />
+		<p class="mt-5 text-sm font-semibold text-muted">{product.brand}{product.brand && " · "}{GENDER_LABEL[product.gender]}</p>
+		<h1 class="h-section mt-1">{product.name}</h1>
+		<div class="mt-6">
+			<ProductPurchase
+				client:load
+				productId={product.id}
+				name={product.name}
+				variants={variants}
+				images={images}
+				initialSku={initialSku}
+				favorite={favorite}
+				signedIn={Boolean(Astro.locals.user)}
+			/>
+		</div>
+
+		<div class="mt-12 grid gap-8 lg:mt-16 lg:grid-cols-[1.15fr_1fr] lg:gap-14">
+			<div class="min-w-0">
+				<h2 class="h-card mb-3">Descriere</h2>
+				{product.descriptionHtml && (
+					<div class="prose-daico" set:html={product.descriptionHtml} />
+				)}
+
+				{attributeRows.length > 0 && (
+					<section aria-labelledby="detalii" class="mt-9">
+						<h2 id="detalii" class="h-card mb-3">Detalii produs</h2>
+						<dl class="divide-y divide-line border-y border-line text-sm">
+							{attributeRows.map((row) => (
+								<div class="grid grid-cols-[140px_1fr] gap-4 py-2.5">
+									<dt class="text-muted">{row.label}</dt>
+									<dd>{row.value}</dd>
+								</div>
+							))}
+							{product.composition && (
+								<div class="grid grid-cols-[140px_1fr] gap-4 py-2.5">
+									<dt class="text-muted">Compoziție</dt>
+									<dd class="whitespace-pre-line">{product.composition}</dd>
+								</div>
+							)}
+							{product.care && (
+								<div class="grid grid-cols-[140px_1fr] gap-4 py-2.5">
+									<dt class="text-muted">Întreținere</dt>
+									<dd class="whitespace-pre-line">{product.care}</dd>
+								</div>
+							)}
+							<div class="grid grid-cols-[140px_1fr] gap-4 py-2.5">
+								<dt class="text-muted">Producător</dt>
+								<dd>{product.producerName || "—"}{product.producerContact && <span class="block text-muted">{product.producerContact}</span>}</dd>
+							</div>
+						</dl>
+					</section>
+				)}
+			</div>
+
+			<aside class="space-y-4 text-sm">
+				<div class="card space-y-3">
+					<p class="flex items-start gap-3"><Icon name="truck" class="mt-0.5 text-muted" /><span><strong>Livrare {shop.shipping.estimate}</strong>.<br />{shop.shipping.fee ? `${formatLei(shop.shipping.fee)}${shop.shipping.freeThreshold ? `, gratuită peste ${formatLei(shop.shipping.freeThreshold)}` : ""}` : "Gratuită"}.</span></p>
+					<p class="flex items-start gap-3"><Icon name="rotate-ccw" class="mt-0.5 text-muted" /><span><strong>Retur în {returnDays} zile</strong>, fără motiv. Poți cere retragerea online din cont sau de pe <a class="link" href="/retragere">pagina de retragere</a>.</span></p>
+					<p class="flex items-start gap-3"><Icon name="ruler" class="mt-0.5 text-muted" /><span>Nu știi mărimea? Vezi <a class="link" href="/ghid-marimi">ghidul de mărimi</a> și măsurătorile de pe fiecare mărime.</span></p>
+					{(noReturn || product.returnNote) && (
+						<p class="flex items-start gap-3 text-warning">
+							<Icon name="shield-check" class="mt-0.5" />
+							<span>{product.returnNote || (noReturn ? "Produs sigilat pentru igienă: nu poate fi returnat după desigilare." : "")}</span>
+						</p>
+					)}
+				</div>
+
+				{measured.length > 0 && (
+					<div class="card">
+						<h2 class="h-card mb-3">Măsurători pe mărimi</h2>
+						<div class="table-wrap">
+							<table class="table">
+								<thead>
+									<tr><th>Mărime</th>{measured.some((v) => v.insoleMm) && <th class="text-right">Lungime talpă</th>}<th>Măsurători</th></tr>
+								</thead>
+								<tbody>
+									{measured.map((v) => {
+										const d = detail.variants.find((x) => x.id === v.id);
+										return (
+											<tr>
+												<td class="font-semibold">{v.size}</td>
+												{measured.some((m) => m.insoleMm) && <td class="text-right whitespace-nowrap">{v.insoleMm ? `${(v.insoleMm / 10).toLocaleString("ro-RO")} cm` : "—"}</td>}
+												<td>{d?.measurements || "—"}</td>
+											</tr>
+										);
+									})}
+								</tbody>
+							</table>
+						</div>
+					</div>
+				)}
+
+				<GuaranteeNotice />
+			</aside>
+		</div>
+	</div>
+
+	{similar.length > 0 && (
+		<section aria-labelledby="similare" class="container-x mt-16 pb-20 lg:pb-0">
+			<h2 id="similare" class="h-section mb-6">Produse similare</h2>
+			<ul class="grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 md:grid-cols-4">
+				{similar.map((p) => (
+					<li><ProductCard product={p} sizes="(min-width: 768px) 23vw, 47vw" /></li>
+				))}
+			</ul>
+		</section>
+	)}
+</Shop>

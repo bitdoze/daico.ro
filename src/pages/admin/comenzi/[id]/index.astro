@@ -1,0 +1,391 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Icon from "../../../../components/Icon.astro";
+import Admin from "../../../../layouts/Admin.astro";
+import { getDb, mediaBase } from "../../../../server/env";
+import { variantsOfProducts } from "../../../../server/services/admin-ops";
+import { getSettings } from "../../../../server/services/settings";
+import { orderDetails, refundableAmount } from "../../../../server/services/orders";
+import { suggestedRefund } from "../../../../server/services/returns";
+import { formatDateTime, formatLei } from "../../../../shared/format";
+import {
+	COUNTIES,
+	ORDER_STATUS_LABEL,
+	PAYMENT_METHOD_LABEL,
+	PAYMENT_STATUS_LABEL,
+	RETURN_KIND_LABEL,
+	RETURN_STATUS_LABEL,
+} from "../../../../shared/labels";
+import { imageUrl } from "../../../../shared/media";
+
+const db = getDb();
+const id = Number(Astro.params.id);
+if (!Number.isSafeInteger(id) || id <= 0) return new Response("Comanda nu există.", { status: 404 });
+const details = await orderDetails(db, id).catch(() => null);
+if (!details) return new Response("Comanda nu există.", { status: 404 });
+const { order, items, events, payments, refunds, invoices, withdrawals } = details;
+
+const redirects: [string, ReturnType<typeof Astro.getActionResult>, string][] = [
+	["prepare", Astro.getActionResult(actions.adminOrders.prepare), "Comanda este în pregătire."],
+	["ship", Astro.getActionResult(actions.adminOrders.ship), "Comanda a fost expediată."],
+	["deliver", Astro.getActionResult(actions.adminOrders.deliver), "Comanda a fost marcată livrată."],
+	["refuse", Astro.getActionResult(actions.adminOrders.refuse), "Comanda a fost marcată refuzată."],
+	["markPaid", Astro.getActionResult(actions.adminOrders.markPaid), "Plata a fost înregistrată."],
+	["cancel", Astro.getActionResult(actions.adminOrders.cancel), "Comanda a fost anulată."],
+	["note", Astro.getActionResult(actions.adminOrders.note), "Nota a fost salvată."],
+	["modify", Astro.getActionResult(actions.adminOrders.modify), "Comanda a fost modificată."],
+	["exchange", Astro.getActionResult(actions.adminOrders.exchange), "Comanda de schimb a fost creată."],
+	["uploadInvoice", Astro.getActionResult(actions.adminOrders.uploadInvoice), "Documentul a fost încărcat."],
+	["refund", Astro.getActionResult(actions.adminOrders.refund), "Rambursarea a fost creată."],
+	["completeRefund", Astro.getActionResult(actions.adminOrders.completeRefund), "Rambursarea a fost închisă."],
+	["failRefund", Astro.getActionResult(actions.adminOrders.failRefund), "Rambursarea a fost marcată eșuată."],
+];
+for (const [, result, message] of redirects) {
+	if (result && !result.error) return Astro.redirect(`/admin/comenzi/${id}?ok=${encodeURIComponent(message)}`);
+}
+const failedAction = redirects.find(([, r]) => r?.error);
+const failed = failedAction?.[1]?.error;
+const error = failed ? (isInputError(failed) ? Object.values(failed.fields).flat().filter(Boolean).join(" ") || "Verifică câmpurile." : failed.message) : "";
+
+const [allVariants, refundable] = await Promise.all([
+	variantsOfProducts(db, items.map((i) => i.productId)),
+	refundableAmount(db, id),
+]);
+const variantsByProduct = new Map<number, typeof allVariants>();
+for (const v of allVariants) variantsByProduct.set(v.productId, [...(variantsByProduct.get(v.productId) ?? []), v]);
+// A product can also appear thanks to an exchange line that points at another product; look up those too.
+const missing = items.filter((i) => !variantsByProduct.has(i.productId)).map((i) => i.productId);
+if (missing.length) {
+	for (const v of await variantsOfProducts(db, missing)) variantsByProduct.set(v.productId, [...(variantsByProduct.get(v.productId) ?? []), v]);
+}
+const media = mediaBase().replace(/\/$/, "");
+const settings = await getSettings(db);
+const threshold = settings.checkout.phoneConfirmAbove;
+const needsPhone = threshold !== null && order.total > threshold;
+const canShip = order.status === "noua" || order.status === "in_pregatire";
+const canModify = canShip;
+const canExchange = order.status === "expediata" || order.status === "livrata";
+const refunded = refunds.filter((r) => r.status === "efectuata").reduce((s, r) => s + r.amount, 0);
+const paid = payments.reduce((s, p) => s + p.amount, 0);
+const suggested = suggestedRefund(order, items, items.map((i) => ({ orderItemId: i.id, qty: i.qty })));
+const operationKey = crypto.randomUUID();
+const EVENT_LABEL: Record<string, string> = {
+	plasata: "Comandă plasată", in_pregatire: "În pregătire", expediata: "Expediată", livrata: "Livrată", refuzata: "Refuzată la livrare",
+	anulata: "Anulată", platita: "Plată încasată", plata_tarzie: "Plată primită după anulare", modificata: "Comandă modificată",
+	retur_receptionat: "Colet retur recepționat", retur_verificat: "Retur verificat", retur_respins: "Retur respins",
+	rambursare_initiata: "Rambursare inițiată", rambursare_efectuata: "Rambursare finalizată", rambursare_esuata: "Rambursare eșuată",
+	schimb: "Schimb de mărime",
+};
+const shipping = order.shipping;
+---
+<Admin title={`Comanda #${order.number}`} error={error}>
+	<a slot="actions" href="/admin/comenzi" class="btn btn-ghost btn-sm">Toate comenzile</a>
+
+	<div class="mb-5 flex flex-wrap items-center gap-2">
+		<span class="badge badge-ink">{ORDER_STATUS_LABEL[order.status]}</span>
+		<span class="badge">{PAYMENT_METHOD_LABEL[order.paymentMethod]} · {PAYMENT_STATUS_LABEL[order.paymentStatus]}</span>
+		<span class="text-sm text-muted">{formatDateTime(order.createdAt)}</span>
+		{order.parentOrderId && <a class="link text-sm" href={`/admin/comenzi/${order.parentOrderId}`}>Comanda originală</a>}
+		<a class="link ml-auto text-sm" href={`/admin/comenzi/${id}/lista`} target="_blank"><Icon name="package" class="size-4" /> Listă de ambalare</a>
+	</div>
+
+	{needsPhone && canShip && (
+		<p class="alert alert-warning mb-5">Comanda depășește {formatLei(threshold ?? 0)}: confirmă telefonic cu clientul înainte de expediere.</p>
+	)}
+
+	<div class="grid gap-6 xl:grid-cols-[1fr_380px]">
+		<div class="min-w-0 space-y-6">
+			<section class="card" aria-labelledby="produse">
+				<h2 id="produse" class="h-card mb-3">Produse</h2>
+				<div class="table-wrap">
+					<table class="table">
+						<thead><tr><th>Produs</th><th>SKU</th><th class="text-right">Cant.</th><th class="text-right">Preț</th><th class="text-right">Total</th></tr></thead>
+						<tbody>
+							{items.map((item) => (
+								<tr>
+									<td>
+										<div class="flex items-center gap-3">
+											{item.imageKey && <img src={`${media}/${item.imageKey}-400.webp`} alt="" width="36" height="45" loading="lazy" class="photo aspect-4/5 w-9 rounded-sm" />}
+											<span>
+												<span class="font-medium">{item.name}</span>
+												<span class="block text-xs text-muted">{[item.brand, item.color, item.size && `mărimea ${item.size}`].filter(Boolean).join(", ")}</span>
+												{item.noReturnAfterUnsealing && <span class="badge badge-warning mt-1">fără retur după desigilare</span>}
+											</span>
+										</div>
+									</td>
+									<td class="font-mono text-xs">{item.sku}</td>
+									<td class="text-right">{item.qty}</td>
+									<td class="text-right whitespace-nowrap">{formatLei(item.unitPrice)}</td>
+									<td class="text-right font-semibold whitespace-nowrap">{formatLei(item.unitPrice * item.qty)}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+				<dl class="mt-4 ml-auto max-w-xs space-y-1.5 text-sm tabular-nums">
+					<div class="flex justify-between"><dt>Produse</dt><dd>{formatLei(order.itemsTotal)}</dd></div>
+					{order.discountTotal > 0 && <div class="flex justify-between text-accent"><dt>Reducere{order.discountCode ? ` (${order.discountCode})` : ""}</dt><dd>-{formatLei(order.discountTotal)}</dd></div>}
+					<div class="flex justify-between"><dt>Livrare</dt><dd>{order.shippingTotal ? formatLei(order.shippingTotal) : "gratuită"}</dd></div>
+					<div class="flex justify-between border-t border-line-strong pt-2 text-base font-bold"><dt>Total</dt><dd>{formatLei(order.total)}</dd></div>
+					{order.vatTotal > 0 && <div class="text-right text-xs text-muted">din care TVA {formatLei(order.vatTotal)}</div>}
+					<div class="flex justify-between pt-1 text-muted"><dt>Încasat</dt><dd>{formatLei(paid)}</dd></div>
+					<div class="flex justify-between text-muted"><dt>Rambursat</dt><dd>{formatLei(refunded)}</dd></div>
+					<div class="flex justify-between font-semibold"><dt>De rambursat posibil</dt><dd>{formatLei(refundable)}</dd></div>
+				</dl>
+				{order.customerNote && <p class="alert mt-4 text-sm"><strong>Observație client:</strong> {order.customerNote}</p>}
+			</section>
+
+			{canModify && (
+				<section class="card" aria-labelledby="modifica">
+					<h2 id="modifica" class="h-card mb-1">Modifică comanda</h2>
+					<p class="mb-4 text-sm text-muted">Schimbă mărimea sau culoarea aceleiași piese, cantitatea sau adresa. Doar înainte de expediere.</p>
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.modify}`} class="space-y-4">
+						<input type="hidden" name="id" value={id} />
+						<ul class="space-y-2">
+							{items.map((item) => (
+								<li class="flex flex-wrap items-end gap-3 rounded-md border border-line p-3 text-sm">
+									<label class="check pb-2"><input type="checkbox" name={`keep_${item.id}`} value="1" checked /> Păstrează</label>
+									<span class="min-w-36 flex-1 font-medium">{item.name}</span>
+									<label class="block"><span class="label">Variantă</span>
+										<select class="input min-h-9 py-1 text-sm" name={`variant_${item.id}`}>
+											{(variantsByProduct.get(item.productId) ?? []).map((v) => (
+												<option value={v.id} selected={v.id === item.variantId}>{[v.color, v.size].filter(Boolean).join(" / ") || v.sku} — {formatLei(v.price)} (stoc {v.onHand - v.reserved - v.unavailable})</option>
+											))}
+										</select>
+									</label>
+									<label class="block w-20"><span class="label">Cant.</span><input class="input min-h-9 w-20 py-1 text-sm" type="number" name={`qty_${item.id}`} min="1" max="10" value={item.qty} /></label>
+								</li>
+							))}
+						</ul>
+						<div class="grid gap-3 sm:grid-cols-2">
+							<label class="block text-sm"><span class="label">Nume</span><input class="input" name="name" value={shipping.name} required /></label>
+							<label class="block text-sm"><span class="label">Telefon</span><input class="input" name="phone" value={shipping.phone} required /></label>
+							<label class="block text-sm"><span class="label">Județ</span>
+								<select class="input" name="county">{COUNTIES.map((c) => <option value={c} selected={shipping.county === c}>{c}</option>)}</select>
+							</label>
+							<label class="block text-sm"><span class="label">Localitate</span><input class="input" name="city" value={shipping.city} required /></label>
+							<label class="block text-sm sm:col-span-2"><span class="label">Strada și numărul</span><input class="input" name="street" value={shipping.street} required /></label>
+							<label class="block text-sm"><span class="label">Cod poștal</span><input class="input" name="postalCode" value={shipping.postalCode} /></label>
+						</div>
+						<button type="submit" class="btn btn-secondary">Salvează modificările</button>
+					</form>
+				</section>
+			)}
+
+			{canExchange && (
+				<section class="card" aria-labelledby="schimb">
+					<h2 id="schimb" class="h-card mb-1">Schimb de mărime</h2>
+					<p class="mb-4 text-sm text-muted">Creează o comandă de schimb cu piesa nouă, rezervată {settings.returns.exchangeDays} zile. Coletul cu piesa veche se recepționează în retururi.</p>
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.exchange}`} class="flex flex-wrap items-end gap-3">
+						<input type="hidden" name="id" value={id} />
+						<label class="block text-sm"><span class="label">Poziția din comandă</span>
+							<select class="input" name="orderItemId">{items.map((i) => <option value={i.id}>{i.name} ({[i.color, i.size].filter(Boolean).join(" / ")})</option>)}</select>
+						</label>
+						<label class="block text-sm"><span class="label">Variantă nouă</span>
+							<select class="input" name="variantId">
+								{allVariants.filter((v) => items.some((i) => i.productId === v.productId)).map((v) => (
+									<option value={v.id}>{v.sku} — {[v.color, v.size].filter(Boolean).join(" / ")} (stoc {v.onHand - v.reserved - v.unavailable})</option>
+								))}
+							</select>
+						</label>
+						<label class="block w-20 text-sm"><span class="label">Cant.</span><input class="input w-20" type="number" name="qty" min="1" max="10" value="1" /></label>
+						<button type="submit" class="btn btn-secondary">Creează schimbul</button>
+					</form>
+				</section>
+			)}
+
+			<section class="card" aria-labelledby="documente">
+				<h2 id="documente" class="h-card mb-3">Facturi și documente</h2>
+				{invoices.length > 0 ? (
+					<ul class="mb-4 divide-y divide-line border-y border-line text-sm">
+						{invoices.map((inv) => (
+							<li class="flex flex-wrap items-center justify-between gap-2 py-2.5">
+								<span>
+									<strong>{inv.kind === "storno" ? "Storno" : "Factura"} {inv.series} {inv.number}</strong> · {formatLei(inv.amount)} · {formatDateTime(inv.issuedAt)}
+								</span>
+								<a class="link" href={`/api/admin/facturi/${inv.id}`} target="_blank">Deschide PDF</a>
+							</li>
+						))}
+					</ul>
+				) : (
+					<p class="mb-4 text-sm text-muted">Nicio factură încărcată.</p>
+				)}
+				<details class="rounded-md border border-dashed border-line-strong">
+					<summary class="cursor-pointer list-none p-3 text-sm font-semibold">Încarcă o factură sau un storno (PDF)</summary>
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.uploadInvoice}`} class="grid gap-3 border-t border-line p-3 sm:grid-cols-3">
+						<input type="hidden" name="id" value={id} />
+						<label class="block text-sm"><span class="label">Tip</span><select class="input" name="kind"><option value="factura">Factură</option><option value="storno">Storno</option></select></label>
+						<label class="block text-sm"><span class="label">Serie</span><input class="input" name="series" required maxlength={20} /></label>
+						<label class="block text-sm"><span class="label">Număr</span><input class="input" name="number" required maxlength={30} /></label>
+						<label class="block text-sm"><span class="label">Data emiterii</span><input class="input" type="date" name="issuedAt" required value={new Date().toISOString().slice(0, 10)} /></label>
+						<label class="block text-sm"><span class="label">Sumă (lei)</span><input class="input" name="amount" inputmode="decimal" required value={(order.total / 100).toFixed(2).replace(".", ",")} /></label>
+						<label class="block text-sm"><span class="label">Factura stornată (doar la storno)</span>
+							<select class="input" name="relatedInvoiceId"><option value="">—</option>{invoices.filter((i) => i.kind === "factura").map((i) => <option value={i.id}>{i.series} {i.number}</option>)}</select>
+						</label>
+						<label class="block text-sm sm:col-span-3"><span class="label">Fișier PDF (max. 10 MB)</span><input type="file" name="file" accept="application/pdf" required class="block text-sm file:mr-3 file:cursor-pointer file:rounded-sm file:border-0 file:bg-ink file:px-3 file:py-2 file:text-sm file:font-semibold file:text-paper" /></label>
+						<div class="sm:col-span-3"><button type="submit" class="btn btn-secondary btn-sm">Încarcă documentul</button></div>
+					</form>
+				</details>
+			</section>
+
+			<section class="card" aria-labelledby="istoric">
+				<h2 id="istoric" class="h-card mb-3">Istoric</h2>
+				<ol class="space-y-2 text-sm">
+					{events.map((e) => (
+						<li class="flex flex-wrap gap-x-3">
+							<span class="w-32 shrink-0 text-muted">{formatDateTime(e.createdAt)}</span>
+							<span class="font-medium">{EVENT_LABEL[e.type] ?? e.type}</span>
+							<span class="text-muted">{e.actorName}</span>
+							{Object.keys(e.data ?? {}).length > 0 && <span class="w-full pl-35 font-mono text-xs text-muted">{JSON.stringify(e.data)}</span>}
+						</li>
+					))}
+				</ol>
+			</section>
+		</div>
+
+		<aside class="space-y-4">
+			<section class="card space-y-3" aria-labelledby="actiuni">
+				<h2 id="actiuni" class="h-card">Acțiuni</h2>
+				{order.status === "noua" && (
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.prepare}`}>
+						<input type="hidden" name="id" value={id} />
+						<button type="submit" class="btn btn-primary w-full">Începe pregătirea</button>
+					</form>
+				)}
+				{canShip && (
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.ship}`} class="space-y-2 border-t border-line pt-3">
+						<input type="hidden" name="id" value={id} />
+						<label class="block text-sm"><span class="label">Curier</span><input class="input" name="courier" required placeholder="ex: Sameday" /></label>
+						<label class="block text-sm"><span class="label">AWB</span><input class="input" name="awb" required /></label>
+						{needsPhone && <label class="check text-sm"><input type="checkbox" name="confirm" /> Am confirmat comanda telefonic</label>}
+						<button type="submit" class="btn btn-primary w-full">Marchează expediată</button>
+					</form>
+				)}
+				{order.status === "expediata" && (
+					<div class="grid gap-2 border-t border-line pt-3">
+						<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.deliver}`}><input type="hidden" name="id" value={id} /><button class="btn btn-primary w-full">Livrată</button></form>
+						<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.refuse}`}><input type="hidden" name="id" value={id} /><button class="btn btn-danger w-full">Refuzată la livrare</button></form>
+					</div>
+				)}
+				{order.status === "asteapta_plata" && order.paymentMethod === "transfer" && (
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.markPaid}`} class="space-y-2 border-t border-line pt-3">
+						<input type="hidden" name="id" value={id} />
+						<label class="block text-sm"><span class="label">Sumă încasată (lei)</span><input class="input" name="amount" inputmode="decimal" required value={(order.total / 100).toFixed(2).replace(".", ",")} /></label>
+						<label class="block text-sm"><span class="label">Referință (ordin de plată)</span><input class="input" name="reference" required /></label>
+						<button type="submit" class="btn btn-primary w-full">Marchează plătită</button>
+					</form>
+				)}
+				{["asteapta_plata", "noua", "in_pregatire"].includes(order.status) && (
+					<details class="border-t border-line pt-3">
+						<summary class="cursor-pointer list-none text-sm font-semibold text-accent">Anulează comanda</summary>
+						<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.cancel}`} class="mt-2 space-y-2">
+							<input type="hidden" name="id" value={id} />
+							<label class="block text-sm"><span class="label">Motivul (ajunge în emailul clientului)</span><textarea class="input" name="reason" rows={2} required></textarea></label>
+							<button type="submit" class="btn btn-danger btn-sm w-full">Anulează comanda</button>
+						</form>
+					</details>
+				)}
+			</section>
+
+			<section class="card text-sm" aria-labelledby="client">
+				<h2 id="client" class="h-card mb-2">Client și livrare</h2>
+				<p class="font-medium">{order.shipping.name}</p>
+				<p><a class="link" href={`mailto:${order.email}`}>{order.email}</a></p>
+				<p><a class="link" href={`tel:${order.shipping.phone}`}>{order.shipping.phone}</a></p>
+				<address class="mt-2 not-italic text-muted">
+					{order.shipping.street}<br />{order.shipping.city}, {order.shipping.county}{order.shipping.postalCode && `, ${order.shipping.postalCode}`}
+				</address>
+				{order.customerType === "pj" && (
+					<div class="mt-3 border-t border-line pt-2">
+						<p class="font-medium">{order.billing.company}</p>
+						<p class="text-muted">{order.billing.cui} · {order.billing.regCom}</p>
+					</div>
+				)}
+				{order.billing.street !== order.shipping.street && (
+					<div class="mt-3 border-t border-line pt-2">
+						<p class="text-xs font-semibold text-muted">Factură la</p>
+						<p>{order.billing.name}</p>
+						<p class="text-muted">{order.billing.street}, {order.billing.city}, {order.billing.county}</p>
+					</div>
+				)}
+				<p class="mt-3 text-xs text-muted">Termeni acceptați: versiunea {order.termsVersion} la {formatDateTime(order.termsAcceptedAt)}</p>
+			</section>
+
+			<section class="card" aria-labelledby="nota">
+				<h2 id="nota" class="h-card mb-2">Notă internă</h2>
+				<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.note}`} class="space-y-2">
+					<input type="hidden" name="id" value={id} />
+					<textarea class="input" name="note" rows={3} maxlength={2000}>{order.internalNote}</textarea>
+					<button type="submit" class="btn btn-secondary btn-sm">Salvează nota</button>
+				</form>
+			</section>
+
+			{refundable > 0 && (
+				<section class="card" aria-labelledby="rambursare">
+					<h2 id="rambursare" class="h-card mb-2">Rambursare nouă</h2>
+					<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.refund}`} class="space-y-2 text-sm">
+						<input type="hidden" name="orderId" value={id} />
+						<input type="hidden" name="operationKey" value={operationKey} />
+						<label class="block"><span class="label">Produse (lei)</span><input class="input" name="products" inputmode="decimal" value={(suggested.products / 100).toFixed(2).replace(".", ",")} /></label>
+						<label class="block"><span class="label">Livrare (lei)</span><input class="input" name="shipping" inputmode="decimal" value={(suggested.shipping / 100).toFixed(2).replace(".", ",")} /></label>
+						<label class="block"><span class="label">Metodă</span><select class="input" name="method"><option value="transfer">Transfer bancar</option><option value="card">Card (Stripe)</option><option value="numerar">Numerar</option></select></label>
+						<button type="submit" class="btn btn-secondary w-full">Creează rambursarea ({formatLei(refundable)} disponibil)</button>
+					</form>
+				</section>
+			)}
+
+			{refunds.length > 0 && (
+				<section class="card text-sm" aria-labelledby="rambursari">
+					<h2 id="rambursari" class="h-card mb-2">Rambursări</h2>
+					<ul class="space-y-3">
+						{refunds.map((r) => (
+							<li class="border-t border-line pt-2 first:border-0 first:pt-0">
+								<p class="font-semibold">{formatLei(r.amount)} · {r.method} · <span class="badge">{r.status}</span></p>
+								<p class="text-xs text-muted">produse {formatLei(r.productsAmount)}, livrare {formatLei(r.shippingAmount)}{r.reference ? ` · ref. ${r.reference}` : ""}</p>
+								{r.status === "in_curs" && (
+									<div class="mt-2 space-y-1.5">
+										<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.completeRefund}`} class="flex gap-1.5">
+											<input type="hidden" name="id" value={r.id} />
+											<input class="input min-h-9 py-1 text-sm" name="reference" placeholder="referință plată" required />
+											<button class="btn btn-secondary btn-sm">Finalizat</button>
+										</form>
+										<form method="POST" action={`/admin/comenzi/${id}${actions.adminOrders.failRefund}`} class="flex gap-1.5">
+											<input type="hidden" name="id" value={r.id} />
+											<input class="input min-h-9 py-1 text-sm" name="reason" placeholder="motiv eșec" required />
+											<button class="btn btn-danger btn-sm">Eșuat</button>
+										</form>
+									</div>
+								)}
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+
+			{withdrawals.length > 0 && (
+				<section class="card text-sm" aria-labelledby="retururi">
+					<h2 id="retururi" class="h-card mb-2">Retururi</h2>
+					<ul class="space-y-2">
+						{withdrawals.map((w) => (
+							<li>
+								<a class="link" href={`/admin/retururi/${w.id}`}>#{w.id} · {RETURN_KIND_LABEL[w.kind]} · {RETURN_STATUS_LABEL[w.status]}</a>
+								<span class="block text-xs text-muted">{formatDateTime(w.createdAt)}{w.confirmationSentAt ? " · confirmare trimisă" : " · confirmare NETRIMISĂ"}</span>
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+
+			{payments.length > 0 && (
+				<section class="card text-sm" aria-labelledby="plati">
+					<h2 id="plati" class="h-card mb-2">Plăți</h2>
+					<ul class="space-y-1.5">
+						{payments.map((p) => (
+							<li class="flex justify-between gap-2"><span>{p.method} · {formatDateTime(p.receivedAt)}</span><span class="font-semibold">{formatLei(p.amount)}</span></li>
+						))}
+					</ul>
+				</section>
+			)}
+		</aside>
+	</div>
+</Admin>

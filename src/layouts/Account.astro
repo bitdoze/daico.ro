@@ -1,0 +1,47 @@
+---
+import Icon from "../components/Icon.astro";
+import SignOut from "../components/SignOut.astro";
+import type { IconName } from "../lib/icons";
+import Shop from "./Shop.astro";
+
+interface Props { title: string }
+const { title } = Astro.props;
+const nav: { href: string; label: string; icon: IconName }[] = [
+	{ href: "/cont", label: "Prezentare", icon: "user" },
+	{ href: "/cont/comenzi", label: "Comenzi", icon: "package" },
+	{ href: "/cont/adrese", label: "Adrese", icon: "map-pin" },
+	{ href: "/cont/favorite", label: "Favorite", icon: "heart" },
+	{ href: "/cont/setari", label: "Setări", icon: "settings" },
+];
+const path = Astro.url.pathname;
+const ok = Astro.url.searchParams.get("ok");
+const active = (href: string) => (href === "/cont" ? path === href : path.startsWith(href));
+---
+<Shop title={title} noindex>
+	<div class="container-x grid gap-8 py-8 lg:grid-cols-[220px_1fr] lg:gap-12 lg:py-12">
+		<nav aria-label="Contul meu" class="max-lg:-mx-4 max-lg:overflow-x-auto max-lg:px-4">
+			<ul class="flex gap-1 lg:flex-col">
+				{nav.map((item) => (
+					<li>
+						<a
+							href={item.href}
+							aria-current={active(item.href) ? "page" : undefined}
+							class="flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-semibold whitespace-nowrap hover:bg-surface aria-[current=page]:bg-ink aria-[current=page]:text-paper"
+						>
+							<Icon name={item.icon} class="size-4.5" /> {item.label}
+						</a>
+					</li>
+				))}
+				{Astro.locals.user?.role === "admin" && (
+					<li><a href="/admin" class="flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-semibold whitespace-nowrap hover:bg-surface"><Icon name="store" class="size-4.5" /> Admin</a></li>
+				)}
+				<li><SignOut class="flex w-full cursor-pointer items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-semibold whitespace-nowrap hover:bg-surface"><Icon name="log-out" class="size-4.5" /> Deconectare</SignOut></li>
+			</ul>
+		</nav>
+		<div class="min-w-0">
+			<h1 class="h-page mb-6">{title}</h1>
+			{ok && <p class="alert alert-success mb-6" role="status">{ok}</p>}
+			<slot />
+		</div>
+	</div>
+</Shop>

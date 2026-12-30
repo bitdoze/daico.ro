@@ -1,0 +1,51 @@
+---
+import OrderList from "../../components/account/OrderList.astro";
+import Account from "../../layouts/Account.astro";
+import { getDb } from "../../server/env";
+import { listAddresses, listOrders } from "../../server/services/account";
+
+const user = Astro.locals.user!;
+const db = getDb();
+const [orders, addresses] = await Promise.all([listOrders(db, user, 3), listAddresses(db, user.id)]);
+const address = addresses.find((a) => a.isDefault);
+---
+<Account title="Contul meu">
+	<p class="mb-8">
+		Bună, <strong>{user.name}</strong>. Ești autentificat cu {user.email}.
+	</p>
+	<section aria-labelledby="comenzi">
+		<div class="mb-3 flex items-baseline justify-between gap-4">
+			<h2 id="comenzi" class="h-card">Ultimele comenzi</h2>
+			{orders.length > 0 && <a class="link text-sm" href="/cont/comenzi">Toate comenzile</a>}
+		</div>
+		{orders.length ? (
+			<OrderList orders={orders} />
+		) : (
+			<div class="card">
+				<p class="mb-4">Nu ai nicio comandă încă.</p>
+				<a class="btn btn-primary" href="/noutati">Vezi noutățile</a>
+			</div>
+		)}
+	</section>
+	<div class="mt-8 grid gap-4 md:grid-cols-2">
+		<section class="card">
+			<h2 class="h-card mb-2">Adresa de livrare</h2>
+			{address ? (
+				<address class="mb-3 text-sm not-italic">
+					{address.name}, {address.phone}<br />
+					{address.street}, {address.city}, {address.county} {address.postalCode}
+				</address>
+			) : (
+				<p class="mb-3 text-sm text-muted">Nu ai salvat nicio adresă.</p>
+			)}
+			<a class="link text-sm" href="/cont/adrese">{address ? "Gestionează adresele" : "Adaugă o adresă"}</a>
+		</section>
+		<section class="card">
+			<h2 class="h-card mb-2">Securitate</h2>
+			<p class="mb-3 text-sm text-muted">
+				Autentificarea în doi pași este {user.twoFactorEnabled ? "activă" : "dezactivată"}.
+			</p>
+			<a class="link text-sm" href="/cont/setari">Setările contului</a>
+		</section>
+	</div>
+</Account>

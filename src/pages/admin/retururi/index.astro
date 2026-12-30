@@ -1,0 +1,64 @@
+---
+import Admin from "../../../layouts/Admin.astro";
+import { getDb } from "../../../server/env";
+import { LATE_CONFIRMATION_MS, listReturns, pendingRefunds } from "../../../server/services/admin-ops";
+import { formatDateTime, formatLei } from "../../../shared/format";
+import { RETURN_KIND_LABEL, RETURN_STATUS_LABEL } from "../../../shared/labels";
+
+const db = getDb();
+const all = Astro.url.searchParams.get("toate") === "1";
+const [returns, refunds] = await Promise.all([listReturns(db, !all), pendingRefunds(db)]);
+const now = Date.now();
+---
+<Admin title="Retururi și rambursări">
+	<a slot="actions" href={all ? "/admin/retururi" : "/admin/retururi?toate=1"} class="btn btn-ghost btn-sm">{all ? "Vezi doar ce e deschis" : "Vezi toate retururile"}</a>
+
+	{pendingRefunds.length > 0 && (
+		<section class="card mb-6" aria-labelledby="curs">
+			<h2 id="curs" class="h-card mb-3">Rambursări în curs ({refunds.length}) — {formatLei(refunds.reduce((s, r) => s + r.amount, 0))}</h2>
+			<div class="table-wrap">
+				<table class="table">
+					<thead><tr><th>Comandă</th><th>Sumă</th><th>Metodă</th><th>Creată</th><th>Scadentă</th><th></th></tr></thead>
+					<tbody>
+						{refunds.map((r) => (
+							<tr>
+								<td><a class="link" href={`/admin/comenzi/${r.orderId}`}>#{r.orderNumber}</a></td>
+								<td class="font-semibold">{formatLei(r.amount)}</td>
+								<td>{r.method}</td>
+								<td class="whitespace-nowrap">{formatDateTime(r.createdAt)}</td>
+								<td class="whitespace-nowrap"><span class:list={[r.dueAt && r.dueAt.getTime() < now && "font-semibold text-accent"]}>{r.dueAt ? formatDateTime(r.dueAt) : "—"}</span></td>
+								<td class="text-right"><a href={`/admin/comenzi/${r.orderId}#rambursari`} class="btn btn-secondary btn-sm">Finalizează</a></td>
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	)}
+
+	<div class="card overflow-hidden p-0">
+		<div class="table-wrap">
+			<table class="table">
+				<thead><tr><th>#</th><th>Comandă</th><th>Tip</th><th>Client</th><th>Stare</th><th>Creată</th><th>Termen rambursare</th><th>Confirmare</th><th></th></tr></thead>
+				<tbody>
+					{returns.length === 0 && <tr><td colspan="9" class="py-10 text-center text-muted">{all ? "Niciun retur." : "Niciun retur deschis. Totul e procesat."}</td></tr>}
+					{returns.map((w) => (
+						<tr>
+							<td><a href={`/admin/retururi/${w.id}`} class="font-semibold hover:underline">#{w.id}</a></td>
+							<td><a class="link" href={`/admin/comenzi/${w.orderId}`}>#{w.orderNumber}</a></td>
+							<td>{RETURN_KIND_LABEL[w.kind]}</td>
+							<td>{w.name}</td>
+							<td><span class="badge">{RETURN_STATUS_LABEL[w.status]}</span>{w.open ? <span class="badge badge-warning ml-1">deschis</span> : null}</td>
+							<td class="whitespace-nowrap">{formatDateTime(w.createdAt)}</td>
+							<td class="whitespace-nowrap"><span class:list={[w.refundDueAt && w.refundDueAt.getTime() < now && w.open && "font-semibold text-accent"]}>{w.refundDueAt ? formatDateTime(w.refundDueAt) : "—"}</span></td>
+							<td>
+								{w.confirmationSentAt ? <span class="text-success">trimisă</span> : w.kind === "retragere" && now - w.createdAt.getTime() > LATE_CONFIRMATION_MS ? <span class="badge badge-danger">ÎNTÂRZIATĂ</span> : <span class="text-muted">în coadă</span>}
+							</td>
+							<td class="text-right"><a href={`/admin/retururi/${w.id}`} class="btn btn-ghost btn-sm">Deschide</a></td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</div>
+</Admin>

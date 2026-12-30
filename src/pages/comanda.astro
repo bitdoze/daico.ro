@@ -1,0 +1,206 @@
+---
+import { actions, isInputError } from "astro:actions";
+import Field from "../components/Field.astro";
+import GuaranteeNotice from "../components/GuaranteeNotice.astro";
+import Icon from "../components/Icon.astro";
+import Shop from "../layouts/Shop.astro";
+import { cardEnabled, getDb, mediaBase, turnstileSiteKey } from "../server/env";
+import { checkoutQuote, checkoutPrefill } from "../server/services/checkout";
+import { getSettings } from "../server/services/settings";
+import type { Quote } from "../shared/checkout";
+import { formatLei } from "../shared/format";
+import { COUNTIES } from "../shared/labels";
+
+const db = getDb();
+const result = Astro.getActionResult(actions.checkout.place);
+if (result && !result.error && result.data?.status === "placed") {
+	return Astro.redirect(result.data.redirect, 303);
+}
+
+const typed = result?.error ? await Astro.request.formData() : null;
+const value = (name: string) => typed?.get(name)?.toString() ?? "";
+const checked = (name: string) => typed?.get(name) !== null && typed?.get(name) !== undefined;
+
+const questionErrors = result?.error && isInputError(result.error) ? result.error.fields : {};
+const fieldMessages = questionErrors as Record<string, string[] | undefined>;
+const fieldError = (name: string) => fieldMessages[name]?.[0];
+const generalError = result?.error && !isInputError(result.error) ? result.error.message : "";
+const changed = result && !result.error && result.data?.status === "changed" ? result.data : null;
+
+const [shop, prefill] = await Promise.all([getSettings(db), checkoutPrefill(db, Astro.locals.user)]);
+const discountCode = value("discountCode") || (Astro.url.searchParams.get("cod") ?? "");
+const quote: Quote = changed?.quote ?? (await checkoutQuote(db, Astro.locals.cartId, discountCode || null, mediaBase()));
+
+const idempotencyKey = value("idempotencyKey") || crypto.randomUUID();
+const expectedTotal = Number(value("expectedTotal") || quote.total);
+const siteKey = turnstileSiteKey();
+const payments = [
+	{ value: "ramburs", label: "Ramburs la livrare", hint: "Plătești curierului când primești coletul." },
+	...(shop.checkout.bankTransfer ? [{ value: "transfer", label: "Transfer bancar", hint: `Primești IBAN-ul pe email; comanda se pregătește după confirmarea plății (${shop.checkout.transferDays} zile).` }] : []),
+	...(cardEnabled() ? [{ value: "card", label: "Card bancar", hint: "Plătești pe pagina securizată a procesatorului, imediat după plasarea comenzii." }] : []),
+];
+const chosenPayment = value("paymentMethod") || "ramburs";
+const customerType = value("customerType") || "pf";
+const separateBilling = checked("separateBilling");
+const selectedCounty = value("county") || prefill.county;
+const v = (name: string, fallback = "") => value(name) || fallback;
+---
+<Shop title="Finalizarea comenzii" noindex minimal>
+	<div class="container-x py-6 md:py-10">
+		<a href="/cos" class="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><Icon name="chevron-left" class="size-4" /> Înapoi la coș</a>
+		<h1 class="h-page mt-3 mb-8">Finalizarea comenzii</h1>
+
+		{quote.problem ? (
+			<div class="rounded-lg border border-dashed border-line-strong px-6 py-14 text-center">
+				<p class="display text-xl">{quote.problem}</p>
+				<a href="/cos" class="btn btn-primary mt-5">Vezi coșul</a>
+			</div>
+		) : (
+			<div class="grid gap-10 lg:grid-cols-[1fr_400px] lg:gap-14">
+				<div>
+					{(generalError || changed) && (
+						<p class="alert alert-error mb-6" role="alert">{changed?.message ?? generalError}</p>
+					)}
+					{result?.error && isInputError(result.error) && (
+						<p class="alert alert-error mb-6" role="alert">Verifică câmpurile marcate mai jos.</p>
+					)}
+					{shop.checkout.paused && (
+						<p class="alert alert-warning mb-6" role="alert">{shop.checkout.pauseMessage || "Comenzile sunt suspendate temporar."}</p>
+					)}
+
+					<form method="POST" action={`/comanda${actions.checkout.place}`} class="space-y-10" id="checkout" data-checkout-form>
+						<input type="hidden" name="idempotencyKey" value={idempotencyKey} />
+						<input type="hidden" name="expectedTotal" value={expectedTotal} />
+						<input type="hidden" name="discountCode" value={quote.discountCode ?? ""} />
+
+						<section aria-labelledby="contact">
+							<h2 id="contact" class="h-card mb-4">Date de contact</h2>
+							<div class="grid gap-4 sm:grid-cols-2">
+								<Field label="Nume și prenume" name="name" required autocomplete="name" maxlength={120} value={v("name", prefill.name)} error={fieldError("name")} />
+								<Field label="Email" name="email" type="email" required autocomplete="email" maxlength={200} value={v("email", prefill.email)} hint="Aici primești confirmarea comenzii." error={fieldError("email")} />
+								<Field label="Telefon" name="phone" type="tel" required autocomplete="tel" maxlength={20} value={v("phone", prefill.phone)} hint="Curierul te sună pentru livrare." error={fieldError("phone")} />
+							</div>
+							<fieldset class="mt-4">
+								<legend class="label">Factura pe</legend>
+								<div class="flex flex-wrap gap-2">
+									<label class="check rounded-sm border border-line-strong px-3 py-2.5 has-[:checked]:border-ink has-[:checked]:bg-surface">
+										<input type="radio" name="customerType" value="pf" checked={customerType === "pf"} /> Persoană fizică
+									</label>
+									<label class="check rounded-sm border border-line-strong px-3 py-2.5 has-[:checked]:border-ink has-[:checked]:bg-surface">
+										<input type="radio" name="customerType" value="pj" checked={customerType === "pj"} /> Firmă (PJ)
+									</label>
+								</div>
+							</fieldset>
+							<div class="mt-4 grid gap-4 sm:grid-cols-3 [form:has([name=customerType][value=pf]:checked)_&]:hidden">
+								<Field label="Denumire firmă" name="company" autocomplete="organization" maxlength={120} value={v("company")} error={fieldError("company")} />
+								<Field label="CUI" name="cui" maxlength={20} value={v("cui")} hint="De exemplu RO12345678" error={fieldError("cui")} />
+								<Field label="Nr. Registrul Comerțului" name="regCom" maxlength={40} value={v("regCom")} hint="De exemplu J40/123/2020" error={fieldError("regCom")} />
+							</div>
+							<label class="check mt-4">
+								<input type="checkbox" name="separateBilling" checked={separateBilling} /> Vreau factura pe o altă adresă
+							</label>
+							<div class="mt-4 grid gap-4 sm:grid-cols-2 [form:not(:has([name=separateBilling]:checked))_&]:hidden">
+								<Field label="Nume pe factură" name="billingName" maxlength={120} value={v("billingName")} error={fieldError("billingName")} wrapClass="sm:col-span-2" />
+								<Field label="Județ" name="billingCounty" as="select" value="" error={fieldError("billingCounty")}>
+									<option value="">Alege județul</option>
+									{COUNTIES.map((c) => <option value={c} selected={v("billingCounty") === c}>{c}</option>)}
+								</Field>
+								<Field label="Localitate" name="billingCity" maxlength={80} value={v("billingCity")} error={fieldError("billingCity")} />
+								<Field label="Strada și numărul" name="billingStreet" autocomplete="billing street-address" maxlength={200} value={v("billingStreet")} error={fieldError("billingStreet")} wrapClass="sm:col-span-2" />
+								<Field label="Cod poștal" name="billingPostalCode" inputmode="numeric" maxlength={6} value={v("billingPostalCode")} error={fieldError("billingPostalCode")} />
+							</div>
+						</section>
+
+						<section aria-labelledby="livrare">
+							<h2 id="livrare" class="h-card mb-4">Adresa de livrare</h2>
+							<div class="grid gap-4 sm:grid-cols-2">
+								<Field label="Județ" name="county" as="select" required error={fieldError("county")}>
+									<option value="">Alege județul</option>
+									{COUNTIES.map((c) => <option value={c} selected={selectedCounty === c}>{c}</option>)}
+								</Field>
+								<Field label="Localitate" name="city" required autocomplete="address-level2" maxlength={80} value={v("city", prefill.city)} error={fieldError("city")} />
+								<Field label="Strada și numărul" name="street" required autocomplete="street-address" maxlength={200} value={v("street", prefill.street)} error={fieldError("street")} wrapClass="sm:col-span-2" />
+								<Field label="Cod poștal" name="postalCode" inputmode="numeric" maxlength={6} value={v("postalCode", prefill.postalCode)} hint="Opțional, 6 cifre" error={fieldError("postalCode")} />
+							</div>
+							<Field label="Observații pentru curier sau magazin (opțional)" name="customerNote" as="textarea" rows={3} maxlength={500} value={v("customerNote")} error={fieldError("customerNote")} wrapClass="mt-4" />
+						</section>
+
+						<section aria-labelledby="plata">
+							<h2 id="plata" class="h-card mb-4">Metoda de plată</h2>
+							<div class="space-y-2">
+								{payments.map((p) => (
+									<label class="check rounded-md border border-line-strong px-4 py-3 has-[:checked]:border-ink has-[:checked]:bg-surface">
+										<input type="radio" name="paymentMethod" value={p.value} checked={chosenPayment === p.value} required />
+										<span>
+											<span class="font-semibold">{p.label}</span>
+											<span class="block text-[0.8125rem] text-muted">{p.hint}</span>
+										</span>
+									</label>
+								))}
+							</div>
+							{fieldError("paymentMethod") && <p class="field-error">{fieldError("paymentMethod")}</p>}
+						</section>
+
+						<GuaranteeNotice />
+
+						<section aria-labelledby="confirma">
+							<h2 id="confirma" class="h-card mb-4">Confirmare</h2>
+							<p class="mb-4 text-sm text-muted">
+								Total de plată: <strong class="text-base text-ink">{formatLei(quote.total)}</strong>
+								{quote.shippingTotal === 0 && " (include livrarea gratuită)"}.
+							</p>
+							<label class="check">
+								<input type="checkbox" name="terms" required checked={checked("terms")} />
+								<span>
+									Am citit și accept <a class="link" href="/termeni" target="_blank">termenii și condițiile</a> și <a class="link" href="/confidentialitate" target="_blank">politica de confidențialitate</a>.
+								</span>
+							</label>
+							{fieldError("terms") && <p class="field-error">{fieldError("terms")}</p>}
+							{siteKey && <div class="cf-turnstile mt-4" data-sitekey={siteKey} data-language="ro"></div>}
+							<button type="submit" class="btn btn-primary btn-lg mt-6 w-full sm:w-auto" disabled={shop.checkout.paused}>
+								Comandă cu obligație de plată
+							</button>
+							<p class="mt-3 text-[0.8125rem] text-muted">Prin apăsarea butonului trimiți comanda și te obligi să plătești prețul afișat.</p>
+						</section>
+					</form>
+				</div>
+
+				<aside class="h-fit lg:sticky lg:top-24" aria-labelledby="sumar">
+					<h2 id="sumar" class="h-card mb-3">Comanda ta</h2>
+					<ul class="divide-y divide-line border-y border-line">
+						{quote.lines.map((line) => (
+							<li class="flex gap-3 py-3">
+								{line.image && <img src={line.image} alt="" width="56" height="70" class="photo aspect-4/5 w-14 shrink-0 rounded-sm" />}
+								<div class="min-w-0 flex-1 text-sm">
+									<p class="font-medium">{line.name}</p>
+									<p class="text-muted">{line.detail}</p>
+									<p class="text-muted">Cantitate: {line.qty}</p>
+									{line.noReturnAfterUnsealing && <p class="mt-1 text-xs text-warning">Produs sigilat pentru igienă: nu poate fi returnat după desigilare.</p>}
+								</div>
+								<span class="price text-sm">{formatLei(line.lineTotal)}</span>
+							</li>
+						))}
+					</ul>
+					<form method="GET" action="/comanda" class="mt-4 flex gap-2">
+						<label class="sr-only" for="cod">Cod de reducere</label>
+						<input id="cod" name="cod" class="input min-w-0 flex-1 uppercase" placeholder="Cod de reducere" value={discountCode} maxlength={40} autocomplete="off" />
+						<button type="submit" class="btn btn-secondary">Aplică</button>
+					</form>
+					{quote.discountError && <p class="field-error">{quote.discountError}</p>}
+					{quote.discountCode && !quote.discountError && (
+						<p class="mt-2 flex items-center justify-between text-sm text-success"><span><Icon name="check" class="size-4" /> Codul {quote.discountCode} a fost aplicat.</span></p>
+					)}
+					<dl class="mt-4 space-y-2 text-sm tabular-nums">
+						<div class="flex justify-between"><dt>Produse</dt><dd>{formatLei(quote.itemsTotal)}</dd></div>
+						{quote.discountTotal > 0 && <div class="flex justify-between text-accent"><dt>Reducere</dt><dd>-{formatLei(quote.discountTotal)}</dd></div>}
+						<div class="flex justify-between"><dt>Livrare <span class="text-muted">({shop.shipping.estimate})</span></dt><dd>{quote.shippingTotal ? formatLei(quote.shippingTotal) : "gratuită"}</dd></div>
+						<div class="flex justify-between border-t border-line-strong pt-3 text-base font-bold"><dt>Total</dt><dd>{formatLei(quote.total)}</dd></div>
+						{quote.vatTotal > 0 && <div class="text-right text-[0.8125rem] text-muted">din care TVA {formatLei(quote.vatTotal)}</div>}
+					</dl>
+					<p class="mt-4 text-[0.8125rem] text-muted">Livrarea se face prin curier în {shop.shipping.estimate}. Retur sau retragere în 14 de zile de la primire.</p>
+				</aside>
+			</div>
+		)}
+	</div>
+	{siteKey && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+</Shop>

@@ -1,0 +1,18 @@
+---
+import OrderList from "../../../components/account/OrderList.astro";
+import Account from "../../../layouts/Account.astro";
+import { getDb } from "../../../server/env";
+import { listOrders } from "../../../server/services/account";
+
+const orders = await listOrders(getDb(), Astro.locals.user!);
+---
+<Account title="Comenzile mele">
+	{orders.length ? (
+		<OrderList orders={orders} />
+	) : (
+		<div class="card">
+			<p class="mb-4">Nu ai nicio comandă. Comenzile făcute fără cont apar aici dacă au fost trimise la adresa de email a contului.</p>
+			<a class="btn btn-primary" href="/noutati">Vezi noutățile</a>
+		</div>
+	)}
+</Account>

@@ -1,0 +1,120 @@
+---
+import { actions } from "astro:actions";
+import Account from "../../../layouts/Account.astro";
+import { getDb, mediaBase } from "../../../server/env";
+import { findOrder } from "../../../server/services/account";
+import { orderDetails } from "../../../server/services/orders";
+import { formatDate, formatDateTime, formatLei } from "../../../shared/format";
+import { ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL, RETURN_KIND_LABEL, RETURN_STATUS_LABEL } from "../../../shared/labels";
+import { imageUrl } from "../../../shared/media";
+
+const number = Number(Astro.params.nr);
+const db = getDb();
+const found = Number.isSafeInteger(number) ? await findOrder(db, Astro.locals.user!, number) : null;
+if (!found) return new Response("Comanda nu există.", { status: 404 });
+
+const cancel = Astro.getActionResult(actions.account.cancelOrder);
+if (cancel && !cancel.error) {
+	return Astro.redirect(`/cont/comenzi/${number}?ok=${encodeURIComponent("Comanda a fost anulată.")}`);
+}
+
+const { order, items, invoices, withdrawals: returns } = await orderDetails(db, found.id);
+const cancellable = order.status === "noua" || order.status === "asteapta_plata";
+const a = order.shipping;
+---
+<Account title={`Comanda ${order.number}`}>
+	{cancel?.error && <p class="alert alert-error mb-6" role="alert">{cancel.error.message}</p>}
+	<p class="mb-6 flex flex-wrap items-center gap-3 text-sm">
+		<span class="badge badge-ink">{ORDER_STATUS_LABEL[order.status]}</span>
+		<span class="text-muted">Plasată pe {formatDateTime(order.createdAt)}</span>
+	</p>
+	{order.awb && (
+		<p class="alert mb-6">Curier {order.courier}, AWB <strong class="break-all">{order.awb}</strong></p>
+	)}
+	{order.status === "asteapta_plata" && (
+		<p class="alert alert-warning mb-6">
+			Comanda așteaptă plata. <a class="link" href={`/comanda/confirmare/${order.accessToken}`}>Vezi datele de plată</a>.
+		</p>
+	)}
+
+	<section aria-labelledby="produse">
+		<h2 id="produse" class="h-card mb-3">Produse</h2>
+		<ul class="divide-y divide-line border-y border-line">
+			{items.map((item) => (
+				<li class="flex gap-4 py-4">
+					<div class="photo aspect-4/5 w-16 shrink-0">
+						{item.imageKey && <img src={imageUrl(mediaBase(), item.imageKey, 400)} alt="" loading="lazy" />}
+					</div>
+					<div class="min-w-0 flex-1">
+						<p class="font-medium">{item.name}</p>
+						<p class="text-sm text-muted">{[item.color, item.size && `mărimea ${item.size}`, `cantitate ${item.qty}`].filter(Boolean).join(", ")}</p>
+					</div>
+					<p class="price whitespace-nowrap">{formatLei(item.unitPrice * item.qty)}</p>
+				</li>
+			))}
+		</ul>
+		<dl class="ml-auto mt-4 grid max-w-xs grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm tabular-nums">
+			<dt>Produse</dt><dd class="text-right">{formatLei(order.itemsTotal)}</dd>
+			{order.discountTotal > 0 && <><dt>Reducere</dt><dd class="text-right">-{formatLei(order.discountTotal)}</dd></>}
+			<dt>Livrare</dt><dd class="text-right">{order.shippingTotal ? formatLei(order.shippingTotal) : "Gratuită"}</dd>
+			<dt class="font-semibold">Total</dt><dd class="price text-right">{formatLei(order.total)}</dd>
+		</dl>
+	</section>
+
+	<div class="mt-8 grid gap-4 md:grid-cols-2">
+		<section class="card">
+			<h2 class="h-card mb-2">Livrare</h2>
+			<address class="text-sm not-italic">
+				{a.name}, {a.phone}<br />
+				{a.street}<br />
+				{a.city}, {a.county} {a.postalCode}
+			</address>
+		</section>
+		<section class="card">
+			<h2 class="h-card mb-2">Plată</h2>
+			<p class="text-sm">{PAYMENT_METHOD_LABEL[order.paymentMethod]}<br />{PAYMENT_STATUS_LABEL[order.paymentStatus]}</p>
+		</section>
+	</div>
+
+	{invoices.length > 0 && (
+		<section class="mt-8" aria-labelledby="facturi">
+			<h2 id="facturi" class="h-card mb-2">Facturi</h2>
+			<ul>
+				{invoices.map((invoice) => (
+					<li>
+						<a class="link inline-block py-2 text-sm" href={`/cont/factura/${invoice.id}`} download>
+							{invoice.kind === "storno" ? "Factură de stornare" : "Factură"} {invoice.series} {invoice.number} din {formatDate(invoice.issuedAt)}
+						</a>
+					</li>
+				))}
+			</ul>
+		</section>
+	)}
+
+	{returns.length > 0 && (
+		<section class="mt-8" aria-labelledby="retururi">
+			<h2 id="retururi" class="h-card mb-2">Retururi</h2>
+			<ul class="text-sm">
+				{returns.map((r) => (
+					<li class="py-1">{RETURN_KIND_LABEL[r.kind]} din {formatDate(r.createdAt)}: {RETURN_STATUS_LABEL[r.status]}</li>
+				))}
+			</ul>
+		</section>
+	)}
+
+	{order.status !== "anulata" && (
+		<div class="mt-8 flex flex-wrap items-start gap-3 border-t border-line pt-6">
+			<a class="btn btn-secondary" href={`/retragere?comanda=${order.number}`}>Retragere din contract</a>
+			{cancellable && (
+				<details>
+					<summary class="btn btn-danger list-none">Anulează comanda</summary>
+					<form method="POST" action={actions.account.cancelOrder} class="mt-3 max-w-sm">
+						<input type="hidden" name="number" value={order.number} />
+						<p class="mb-3 text-sm">Anularea nu poate fi refăcută. Dacă ai plătit deja, inițiem rambursarea.</p>
+						<button class="btn btn-danger">Da, anulează comanda {order.number}</button>
+					</form>
+				</details>
+			)}
+		</div>
+	)}
+</Account>
